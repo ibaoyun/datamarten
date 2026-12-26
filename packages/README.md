@@ -7,13 +7,13 @@ DataMarten 核心与适配器源码包，全部位于 pnpm workspace 的 `packag
 | `core` | Domain model, workflow engine, run state, capability contracts（无 Harness 依赖） |
 | `contracts` | 公共契约类型 |
 | `catalog` | 能力目录：元数据、语义检索、AI 编排描述 |
-| `executors` | 节点执行器：HTTP、CLI、脚本、浏览器、Office、组件 |
+| `executors` | 节点执行器：HTTP、终端工具、脚本、浏览器、Office、组件 |
 | `dataset` | 数据表存储：表、记录、SQLite 适配 |
 | `storage` | 统一数据目录与文件持久化 |
 | `service` | 应用服务：任务、流程、版本、编辑、能力目录访问 |
 | `builtin` | 内置节点能力与示例流程 |
 | `planner` | AI 流程规划、补丁与校验 |
-| `bridge` | CLI / IPC 兼容层 |
+| `bridge` | 旧版接口兼容层 |
 | `legacy-import` | dataC 旧工程导入 |
 | `mcp-server` | MCP tools / resources / stdio 与 HTTP 服务 |
 | `adapter-standalone` | 独立运行适配器：本地 API、进程生命周期、无 Harness 执行 |

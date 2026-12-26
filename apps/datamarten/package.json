@@ -18,7 +18,7 @@
   "scripts": {
     "start": "tsx src/index.ts",
     "serve": "tsx src/index.ts",
-    "cli": "tsx src/cli.ts",
+    "shell": "tsx src/cli.ts shell",
     "dev": "tsx watch src/index.ts"
   },
   "devDependencies": {

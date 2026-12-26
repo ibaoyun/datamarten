@@ -1,7 +1,7 @@
 # @datamarten/runtime
 
-DataMarten standalone runtime: boots the kernel, local HTTP API, and CLI without
-Harness.
+DataMarten standalone runtime: boots the kernel, local HTTP API, and Flutter Web
+editor shell without Harness.
 
 ## Server
 
@@ -31,27 +31,23 @@ The `/v1` API includes tasks, workflows, catalog, validate/apply, run/runs, and
 run pause/resume/cancel. See `@datamarten/adapter-standalone` for the route
 table.
 
-## CLI
+## Editor shell
+
+After building the Flutter Web editor:
 
 ```bash
-pnpm --filter @datamarten/runtime cli -- task list
-pnpm --filter @datamarten/runtime cli -- task show <task>
-pnpm --filter @datamarten/runtime cli -- run <task> [workflow]
-pnpm --filter @datamarten/runtime cli -- runs [task]
-pnpm --filter @datamarten/runtime cli -- catalog
-pnpm --filter @datamarten/runtime cli -- serve --port 8766
-pnpm --filter @datamarten/runtime cli -- shell --no-open
+pnpm --filter @datamarten/runtime run shell
+# options:
+pnpm --filter @datamarten/runtime run shell --root-dir D:/DataMartenData
+pnpm --filter @datamarten/runtime run shell --no-open
 ```
 
-- `<task>` / `<workflow>` accept an id or name.
-- `run` executes directly against the data directory; no server is required.
-- Add `--json` for machine-readable output.
-- `--resume rerunCurrent|runNext|jumpToNode` resumes once if the run pauses.
-- Exit codes: `0` completed, `2` paused, `1` failed/stopped or CLI error.
-- `--root-dir <dir>` sets the unified root; `--data-dir <dir>` overrides only the task data directory (and `DATAMARTEN_DATA_DIR` is its env equivalent).
-- `shell` starts the runtime API plus a loopback static server for the Flutter
-  Web editor and prints/opens the editor URL. Use `--web-root` if the build is
-  not under `flutter/build/web`, `--web-port` for a fixed editor port, and
-  `--no-open` in headless environments.
+`shell` starts the runtime API plus a loopback static server for the Flutter
+Web editor and prints/opens the editor URL. Use `--web-root` if the build is
+not under `flutter/build/web`, `--web-port` for a fixed editor port, and
+`--no-open` in headless environments.
 
-See `docs/plan.md` at the repository root.
+## Integration
+
+DataMarten exposes task and workflow operations through its local HTTP API and
+MCP server. See `@datamarten/mcp-server` for stdio/Streamable HTTP setup.

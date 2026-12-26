@@ -7,7 +7,7 @@
 - 用**可视化流程画布**搭建采集、清洗、转换、入库、导出流程；
 - 用**浏览器自动化、HTTP、脚本、命令行、LLM、数据表**等节点完成各种自动化任务；
 - 在**任务级 AI 对话**中直接描述需求，让 AI 根据能力目录规划并修改流程；
-- 通过 **CLI、HTTP API、MCP** 把 DataMarten 接入其他程序或 Agent；
+- 通过 **本地 HTTP API、MCP** 把 DataMarten 接入其他程序或 Agent；
 - 把 DataMarten 作为**插件安装到 Harness Desktop**，或从源码启动独立本地版。
 
 > 当前版本：1.0.0。主要开发与打包平台为 Windows，核心运行时和编辑器可跨平台使用。
@@ -35,7 +35,7 @@
 | 数据处理 | 对象构造/合并/解构、数组信息、JSON 解析/序列化、字符串/正则、HTML 清洗、类型转换、日期时间、数学运算、URL 编解码、编码转换 |
 | 流程控制 | 条件分支、异常抛出、等待、计数器/重置、子流程运行、流程输入/输出/返回、注释 |
 | 文件与办公 | 文件读写/删除/存在检查、目录与文件列表、Excel 读写、MarkItDown 文档转换、表格导出 PDF |
-| 媒体与系统 | FFmpeg 转码/裁剪/提取音频/GIF、命令行（curl 等）、脚本执行、系统时间、UUID、任务/运行上下文变量、安全签名/JWT |
+| 媒体与系统 | FFmpeg 转码/裁剪/提取音频/GIF、终端工具（curl 等）、脚本执行、系统时间、UUID、任务/运行上下文变量、安全签名/JWT |
 | 扩展与 AI | LLM 补全、MCP 工具调用、自定义组件、AI 流程规划与编排 |
 
 > 节点目录会随版本持续扩充，实际可用节点以编辑器中的能力目录为准。
@@ -50,7 +50,6 @@
 
 ### 接口与集成
 
-- **CLI**：任务列表、运行、暂停/继续/停止、运行结果、能力目录查询等。
 - **本地 HTTP API**：只绑定 `127.0.0.1`，每次启动生成随机端口和 Bearer Token。
 - **MCP**：通过 stdio 或 Streamable HTTP 暴露任务的增删查、运行控制、流程读取与编辑工具。
 - **Harness 适配**：作为第三方插件挂载到 DeepSeek Harness，不修改 Harness 宿主行为，自动注册 MCP 服务。
@@ -102,7 +101,7 @@ pnpm --filter @datamarten/executors exec playwright install chromium
 
 ### 方式二：从源码运行独立版
 
-适合开发者、离线环境或不想安装 Harness Desktop 的场景。独立版不依赖 Harness，自带本地 API、Web 编辑器和 CLI。
+适合开发者、离线环境或不想安装 Harness Desktop 的场景。独立版不依赖 Harness，自带本地 API 和 Web 编辑器。
 
 **环境要求**
 
@@ -122,7 +121,7 @@ pnpm run flutter:build
 **启动编辑器**
 
 ```bash
-pnpm --filter @datamarten/runtime cli -- shell
+pnpm --filter @datamarten/runtime run shell
 ```
 
 该命令会：
@@ -135,13 +134,13 @@ pnpm --filter @datamarten/runtime cli -- shell
 
 ```bash
 # 指定数据根目录
-pnpm --filter @datamarten/runtime cli -- shell --root-dir D:/DataMartenData
+pnpm --filter @datamarten/runtime run shell --root-dir D:/DataMartenData
 
 # 不自动打开浏览器（适合远程或无头环境）
-pnpm --filter @datamarten/runtime cli -- shell --no-open
+pnpm --filter @datamarten/runtime run shell --no-open
 
 # 只启动本地 API，不启动编辑器
-pnpm --filter @datamarten/runtime cli -- serve --port 8766
+pnpm --filter @datamarten/runtime start
 ```
 
 关闭终端中的进程即可停止独立版服务。
@@ -168,32 +167,30 @@ DATAMARTEN_LLM_MODEL=your-model
 
 > 也兼容 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 等常见环境变量；密钥只保存在本机环境中，不要提交到仓库。
 
-### 方式三：命令行与 MCP 接入
+### 方式三：MCP 接入
 
-独立运行时构建完成后可以直接使用 CLI：
-
-```bash
-# 查看任务
-pnpm --filter @datamarten/runtime cli -- task list
-
-# 查看任务详情
-pnpm --filter @datamarten/runtime cli -- task show <task>
-
-# 运行任务（指定流程时可追加 workflow）
-pnpm --filter @datamarten/runtime cli -- run <task> [workflow]
-
-# 查看运行记录 / 能力目录 / 环境诊断
-pnpm --filter @datamarten/runtime cli -- runs <task>
-pnpm --filter @datamarten/runtime cli -- catalog
-pnpm --filter @datamarten/runtime cli -- doctor
-```
-
-大部分命令支持 `--json` 输出机器可读结果。
+DataMarten 通过 MCP 向外部 Agent 和自动化工具暴露任务、流程、能力目录与运行控制能力，支持 stdio 和 Streamable HTTP 传输。
 
 作为独立 MCP 服务运行：
 
 ```bash
-pnpm --filter @datamarten/mcp-server start -- --data-dir ~/.datamarten/tasks
+pnpm --filter @datamarten/mcp-server start --data-dir ~/.datamarten/tasks
+```
+
+在 MCP 客户端中配置（Windows 路径请替换为本机数据目录）：
+
+```json
+{
+  "mcpServers": {
+    "datamarten": {
+      "command": "pnpm",
+      "args": [
+        "--filter", "@datamarten/mcp-server", "start",
+        "--data-dir", "C:/Users/me/.datamarten/tasks"
+      ]
+    }
+  }
+}
 ```
 
 在 Harness 中安装 DataMarten 插件后，MCP 服务会自动挂载到本地 API 的 `/mcp` 端点并注册给 Harness。
@@ -269,14 +266,14 @@ node tooling/check-deps.mjs
 ```text
 .
 ├─ apps/
-│  ├─ datamarten/          # 独立运行时：本地 API、CLI、Web 编辑器 shell
+│  ├─ datamarten/          # 独立运行时：本地 API、Web 编辑器启动入口
 │  └─ harness-host/        # Harness Host 插件入口
 ├─ packages/
 │  ├─ core/                # 领域模型、流程引擎、运行状态、能力契约
 │  ├─ contracts/           # 公共契约类型
 │  ├─ catalog/             # 能力目录、语义检索、AI 描述
 │  ├─ builtin/             # 内置节点与示例流程
-│  ├─ executors/           # HTTP/CLI/脚本/浏览器/Office/组件执行器
+│  ├─ executors/           # HTTP/终端工具/脚本/浏览器/Office/组件执行器
 │  ├─ dataset/             # 数据表与 SQLite 存储
 │  ├─ storage/             # 统一数据目录与持久化
 │  ├─ service/             # 任务/流程/运行应用服务
@@ -287,7 +284,7 @@ node tooling/check-deps.mjs
 │  ├─ skills/              # Harness 编排技能与提示词
 │  ├─ harness-client/      # Harness 侧边栏和主面板插件
 │  ├─ harness-desktop/     # 插件包模板
-│  ├─ bridge/              # CLI/IPC 兼容层
+│  ├─ bridge/              # 旧版接口兼容层
 │  └─ legacy-import/       # dataC 旧工程导入
 ├─ flutter/                # Flutter Web 编辑器工程
 ├─ scripts/                # 打包、发布检查、通知生成、数据迁移
@@ -322,7 +319,7 @@ node tooling/check-deps.mjs
 Harness Desktop 使用 Harness 中配置的模型；独立版需要配置 `DATAMARTEN_LLM_BASE_URL`、`DATAMARTEN_LLM_API_KEY`、`DATAMARTEN_LLM_MODEL` 或数据目录下的 `llm.json`。
 
 **服务端口和访问安全？**  
-独立版和插件版只监听 `127.0.0.1`，默认使用随机端口和每次启动生成的随机 Token，不对外网开放。需要固定端口时可通过 CLI 参数指定。
+独立版和插件版只监听 `127.0.0.1`，默认使用随机端口和每次启动生成的随机 Token，不对外网开放。需要固定端口时可通过启动参数或环境变量指定。
 
 ---
 

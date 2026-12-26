@@ -1,12 +1,12 @@
 # @datamarten/mcp-server
 
 DataMarten as an MCP server: workflow/catalog resources, workflow/authoring
-tools, and DataC-CLI-style task operations over stdio or Streamable HTTP.
+tools, and DataC-style task operations over stdio or Streamable HTTP.
 
 ## Run
 
 ```bash
-pnpm --filter @datamarten/mcp-server start -- --data-dir ~/.datamarten/tasks
+pnpm --filter @datamarten/mcp-server start --data-dir ~/.datamarten/tasks
 ```
 
 Wire it into an MCP client with a stdio server entry:
@@ -17,7 +17,7 @@ Wire it into an MCP client with a stdio server entry:
     "datamarten": {
       "command": "pnpm",
       "args": [
-        "--filter", "@datamarten/mcp-server", "start", "--",
+        "--filter", "@datamarten/mcp-server", "start",
         "--data-dir", "C:/Users/me/.datamarten/tasks"
       ]
     }
