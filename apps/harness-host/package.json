@@ -1,0 +1,22 @@
+{
+  "name": "@datamarten/harness-host",
+  "description": "DataMarten Harness Host plugin entry: mounts the kernel and the Harness adapter.",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@datamarten/core": "workspace:*",
+    "@datamarten/adapter-harness": "workspace:*"
+  }
+}

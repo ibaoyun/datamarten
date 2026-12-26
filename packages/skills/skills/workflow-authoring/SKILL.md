@@ -1,0 +1,129 @@
+---
+name: datamarten-workflow-authoring
+description: Build and modify DataMarten tasks and workflows from natural language using catalog-driven planning, transactional command edits, validation, runs, and repair.
+whenToUse: Use when the user asks to create, change, explain, or repair a DataMarten workflow, task, node connection, or node parameters.
+---
+
+# DataMarten workflow authoring
+
+## Core loop
+
+1. **Read** the task and workflow before editing. Keep its `revision`.
+2. **Decompose** complex full-task goals before node selection: identify the
+   goal type, explicit named integrations/constraints, target URL, workflow
+   roles, ordered stages, and data tables. For a full collection from scratch,
+   default to main + list-collection + detail-collection workflows and
+   pre-collection + result + collected-marker tables. Focused edits keep
+   the existing structure.
+3. **Understand** the goal and search only the capability groups the blueprint
+   stages need; read `whenToUse`, `whenNotToUse`, input/output slots, examples,
+   and side effects.
+4. **Plan** the smallest graph that achieves the goal. Prefer existing atomic
+   preset nodes; when no existing preset node can satisfy the requirement, use
+   `script.run` with an inline script as the fallback; use `agent.run` only for
+   open-ended steps. Never create or modify custom components unless the user
+   explicitly asks; existing `component.<id>` nodes may be used when they fit.
+5. **Propose** edits as one command batch.
+6. **Validate** the batch; repair issues before applying. Explicit WebAPI
+   requirements must use `api.method` with the exact method id; Playwright HTTP
+   requests must follow a Playwright open node.
+7. **Apply** with `expectedRevision`. On a revision conflict, re-read and
+   recompute the plan instead of forcing the old batch.
+8. **Run** when the user asked for an executable result. Inspect node errors,
+   outputs, and agent events; repair and re-run if needed.
+9. **Report** the change and the final revision. Do not claim success without a
+   successful validate/apply or run.
+
+## Editing contract
+
+- Never mutate a workflow through ad-hoc JSON rewrites; use commands:
+  `add_node`, `delete_node`, `connect`, `disconnect`, `set_param_value`,
+  `set_param_ref`, `clear_param_ref`, `update_node`.
+- Send one atomic batch per intent. All commands must succeed together.
+- Keep reference paths as `$nodeId/path`; arrays use `[0]` segments.
+- Use output slots for branching only when the node capability declares them.
+- Prefer deterministic capabilities for repeatable production workflows.
+
+## Node selection
+
+- **Atomic preset node** when the capability directly matches the step.
+- **Playwright nodes** (`browser.playwright.*`) are the default for website
+  collection and browser-session/API calls; plain `http.request` is only for
+  confirmed simple stateless APIs. A `browser.playwright.request` node must be
+  preceded by `browser.playwright.open` in the same workflow. **`api.method`**
+  must be used when a configured WebAPI method matches the service or the user
+  explicitly names a configured API/knowledge base; never substitute a generic
+  HTTP/browser request for that explicit requirement. Playwright selector
+  inputs (`selector`, drag `source`/`target`, snapshot/screenshot `target`) are
+  selector arrays ordered from preferred to fallback; the runtime takes the
+  first selector that exists in the page and ignores later ones. Do not join
+  multiple selectors into one string.
+- **Data nodes** (`data.object_make`, `data.json_parse`, `data.type_convert`,
+  `data.first_not_null`, `data.operation`, `data.table_*`, etc.) are preferred
+  over scripts for ordinary data shaping.
+- **`script.run`** is the fallback for complex deterministic parsing/
+  transformation/formatting that no preset covers; keep it small and
+  JSON-in/JSON-out.
+- **Custom components** (`component.<id>`) must not be created or modified
+  unless the user explicitly requests a reusable custom component. Existing
+  components may be used when they already fit; do not create a component to
+  replace a one-off script.run step.
+- **`agent.run`** for open-ended reasoning, extraction, or writing; pass a clear
+  `prompt`, an optional `preset`, only the `tools` the step needs, and an
+  `outputSchema` when downstream nodes need structured data.
+- Do not put unrelated operations in one script or one agent step; split into
+  visible nodes so the workflow stays reviewable and reusable.
+
+## Loops and tables
+
+- Loops are expanded as explicit nodes in this phase (macro expansion), not as
+  hidden runtime loops. Keep the expanded graph readable.
+- For structured data, create/verify the table schema before writing rows, and
+  reference upstream node outputs rather than duplicating data in parameters.
+
+## Safety
+
+- Read `sideEffects`, `idempotent`, and `retryable` before choosing a node.
+- Do not run destructive or external-side-effect steps unless the user asked for
+  execution or the task already does so.
+- Never invent capability type keys or parameter names. If the catalog has no
+  matching capability, say so and propose the closest supported path.
+
+## Tool surface
+
+Harness exposes these workflow tools to the default agent:
+
+- `dm_list_tasks` / `dm_create_task`
+- `dm_read_workflow`
+- `dm_author_plan` / `dm_author_apply` / `dm_author_undo`
+- `dm_validate_commands`
+- `dm_apply_commands`
+- `dm_run_workflow` / `dm_get_run`
+
+Prefer the planner path for a natural-language create or change:
+
+1. call `dm_author_plan`; it returns `planId`, `expectedRevision`, the plan, the
+   command batch, and `previewDiffText` without writing;
+2. show the plan and preview diff to the user;
+3. call `dm_author_apply` with `planId` and `expectedRevision`;
+   the result includes `reviewUrl`/`reviewMarkdown` when the editor is mounted —
+   give that link to the user for visual review;
+4. run with `dm_run_workflow`, inspect with `dm_get_run`;
+5. call `dm_author_undo` to revert the latest applied round.
+
+If a run fails, do not silently retry:
+
+1. collect node errors and the run error from `dm_get_run`;
+2. `dm_author_undo` the failed round;
+3. call `dm_author_plan` again with the goal and an `issues` array;
+4. apply and run the corrected plan.
+
+Use `dm_read_workflow` + `dm_validate_commands` + `dm_apply_commands` for small
+targeted edits the planner cannot express. Capability execution tools remain
+`dm_*` node tools; use them only for open-ended agent steps that need a single
+capability.
+
+External MCP clients use the equivalent names:
+`datamarten_read_workflow`, `datamarten_validate_commands`,
+`datamarten_apply_commands`, `datamarten_run_workflow`,
+`datamarten_list_capabilities`, `datamarten_get_run`.

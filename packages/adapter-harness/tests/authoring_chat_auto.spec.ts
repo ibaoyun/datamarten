@@ -1,0 +1,634 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import {
+  mountAgentLoopTestDependencies,
+  mountAgentLoopTestHarness,
+} from '@deepseek-ai/dsh-agent-loop-testkit'
+import {
+  LlmAdapter,
+  type GenerateOptions,
+  type LlmResolvedModelInfo,
+  type StreamChunk,
+} from '@deepseek-ai/dsh-llm'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import { afterEach, describe, expect, it } from 'vitest'
+import { GLOBAL_MEMORY_TASK_ID } from '@datamarten/core'
+import { FileTaskMemoryStore } from '@datamarten/storage'
+import { apply } from '../src/index.ts'
+import { HarnessAuthoringChat } from '../src/authoring_chat.ts'
+
+const cleanups: (() => Promise<void>)[] = []
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+})
+
+class MockAdapter extends LlmAdapter {
+  readonly requests: GenerateOptions[] = []
+
+  constructor(private readonly replies: (string | StreamChunk[])[]) {
+    super()
+  }
+
+  override providerInfo(provider: string) {
+    return { id: provider, name: provider }
+  }
+
+  override listModels(provider: string) {
+    return Promise.resolve([
+      {
+        provider,
+        id: 'mock',
+        name: 'Mock',
+        inputModalities: ['text'] as const,
+      },
+    ])
+  }
+
+  override resolveModel(
+    provider: string,
+    model: string,
+  ): Promise<LlmResolvedModelInfo> {
+    return Promise.resolve({
+      provider,
+      id: model,
+      name: model,
+      inputModalities: ['text'],
+      context: { contextWindow: 16_384 },
+    })
+  }
+
+  async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.requests.push(options)
+    const reply = this.replies.shift()
+    if (reply === undefined) throw new Error('MockAdapter: script exhausted')
+    if (Array.isArray(reply)) {
+      yield* reply
+      return
+    }
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text: reply }
+    yield {
+      type: 'block-end',
+      index: 0,
+      block: { type: 'text', text: reply },
+    }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+}
+
+function toolCall(id: string, name: string, args: object): StreamChunk[] {
+  const argumentsJson = JSON.stringify(args)
+  return [
+    { type: 'block-start', index: 0, blockType: 'tool-call' },
+    {
+      type: 'tool-call-delta',
+      index: 0,
+      id: id as never,
+      name,
+      argumentsDelta: argumentsJson,
+    },
+    {
+      type: 'block-end',
+      index: 0,
+      block: {
+        type: 'tool-call',
+        id: id as never,
+        name,
+        arguments: argumentsJson,
+      },
+    },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ]
+}
+
+const planJson = JSON.stringify({
+  goal: '运行脚本生成结果',
+  summary: '运行一个确定性脚本。',
+  steps: [
+    {
+      id: 'script',
+      title: '运行脚本',
+      typeKey: 'script.run',
+      reason: '生成固定结果。',
+      input: { script: 'console.log("auto")' },
+    },
+  ],
+})
+
+const blueprintJson = JSON.stringify({
+  taskType: 'other',
+  summary: '运行脚本生成结果。',
+  workflows: [
+    { role: 'main', name: '主流程', responsibility: '运行脚本生成结果。' },
+  ],
+  tables: [],
+  stages: [],
+  assumptions: [],
+  openQuestions: [],
+})
+
+interface FakeSubagentService {
+  provider?: {
+    name: string
+    start(request: {
+      prompt: ReadonlyArray<{ type?: string; text?: string }>
+      parent: unknown
+      signal: AbortSignal
+      label?: string
+    }): Promise<{
+      id: string
+      result: Promise<{
+        output: ReadonlyArray<{ type: string; text?: string }>
+        structured?: unknown
+        diagnostic?: string
+        stopReason: string
+      }>
+      dispose(): Promise<void>
+    }>
+  }
+  starts: number
+  registerProvider(provider: NonNullable<FakeSubagentService['provider']>): () => void
+  startActivation(spec: {
+    prompt: ReadonlyArray<{ type?: string; text?: string }>
+    parent: unknown
+    signal: AbortSignal
+    label?: string
+  }): Promise<{
+    childId: string
+    result: Promise<{
+      output: ReadonlyArray<{ type: string; text?: string }>
+      structured?: unknown
+      diagnostic?: string
+      stopReason: string
+    }>
+    dispose(): Promise<void>
+  }>
+}
+
+async function setup(
+  replies: (string | StreamChunk[])[],
+  options: { subagents?: boolean } = {},
+) {
+  const root = await mkdtemp(join(tmpdir(), 'datamarten-chat-auto-'))
+  const dataDir = join(root, 'tasks')
+  const ctx = new Context()
+  cleanups.push(async () => {
+    await ctx.fiber.dispose()
+    await rm(root, { recursive: true, force: true }).catch(() => undefined)
+  })
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(JsonlSessionPersistence, {
+    root: join(root, 'sessions'),
+    compression: 'none',
+  })
+  await mountAgentLoopTestHarness(ctx)
+  ctx.provide('agentDefaultModel', {
+    currentSelection: () => ({ provider: 'mock', model: 'mock' }),
+  } as never)
+  const adapter = new MockAdapter(replies)
+  ctx.llm.registerAdapter(['mock'], adapter)
+  await ctx.plugin({
+    name: 'datamarten-chat-auto-test',
+    inject: ['agents', 'llm', 'tools'],
+    apply: (inner: Context) => apply(inner, { dataDir }),
+  })
+  let fakeSubagents: FakeSubagentService | undefined
+  if (options.subagents === true) {
+    fakeSubagents = {
+      starts: 0,
+      registerProvider(provider) {
+        this.provider = provider
+        return () => {
+          this.provider = undefined
+        }
+      },
+      async startActivation(spec) {
+        this.starts += 1
+        const provider = this.provider
+        if (provider === undefined) throw new Error('no provider')
+        const run = await provider.start({
+          prompt: spec.prompt,
+          parent: spec.parent,
+          signal: spec.signal,
+          ...(spec.label !== undefined ? { label: spec.label } : {}),
+        })
+        return {
+          childId: run.id,
+          result: run.result,
+          dispose: () => run.dispose(),
+        }
+      },
+    }
+    ctx.provide('subagents', fakeSubagents as never)
+  }
+  const chat = new HarnessAuthoringChat(ctx, {
+    service: ctx.datamarten.workflowService,
+    authoring: ctx.datamarten.authoringService,
+    dataDir,
+  })
+  cleanups.push(() => chat.dispose())
+  const task = await ctx.datamarten.workflowService.createTask({
+    name: 'chat auto',
+  })
+  return { ctx, chat, task, fakeSubagents, adapter, dataDir }
+}
+
+async function waitIdle(
+  chat: HarnessAuthoringChat,
+  sessionId: string,
+): Promise<Array<{ type: string; [key: string]: unknown }>> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    const events = chat.poll(sessionId, 0) as Array<{
+      type: string
+      [key: string]: unknown
+    }>
+    if (
+      events.some(
+        (event) => event.type === 'status' && event['state'] === 'idle',
+      )
+    ) {
+      return events
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('chat did not become idle')
+}
+
+describe('Harness authoring chat auto apply', () => {
+  it('applies a generated plan immediately by default', async () => {
+    const { ctx, chat, task } = await setup([
+      toolCall('call-plan', 'dm_chat_plan', {
+        goal: '运行脚本生成结果',
+      }),
+      blueprintJson,
+      planJson,
+      '已完成。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '运行脚本生成结果')
+    const events = await waitIdle(chat, info.sessionId)
+    const plan = events.find((event) => event.type === 'plan')
+    expect(plan?.['autoApplied']).toBe(true)
+    expect(events.some((event) => event.type === 'applied')).toBe(true)
+    const workflow = await ctx.datamarten.workflowService.getWorkflow(
+      task.id,
+      task.activeWorkflowId!,
+    )
+    expect(workflow.nodes).toHaveLength(1)
+  })
+
+  it('leaves the plan pending when autoApply is disabled', async () => {
+    const { ctx, chat, task } = await setup([
+      toolCall('call-plan', 'dm_chat_plan', {
+        goal: '运行脚本生成结果',
+      }),
+      blueprintJson,
+      planJson,
+      '计划已生成。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '运行脚本生成结果', undefined, {
+      workflowId: task.activeWorkflowId,
+      autoApply: false,
+    })
+    const events = await waitIdle(chat, info.sessionId)
+    const plan = events.find((event) => event.type === 'plan')
+    expect(plan?.['autoApplied']).toBe(false)
+    expect(plan?.['applyMode']).toBe('manual')
+    expect(events.some((event) => event.type === 'applied')).toBe(false)
+    const workflow = await ctx.datamarten.workflowService.getWorkflow(
+      task.id,
+      task.activeWorkflowId!,
+    )
+    expect(workflow.nodes).toEqual([])
+  })
+
+  it('applies focused node patches directly through the editor tool', async () => {
+    const { ctx, chat, task } = await setup([
+      toolCall('call-patch', 'dm_chat_patch_workflow', {
+        goal: '添加脚本节点',
+        operations: [
+          {
+            op: 'add_node',
+            typeKey: 'script.run',
+            nodeId: 'node-editor-script',
+            name: '生成结果',
+            input: { script: 'console.log(1)' },
+          },
+        ],
+      }),
+      '已修改。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '添加脚本节点')
+    const events = await waitIdle(chat, info.sessionId)
+    const result = events.find(
+      (event) => event.type === 'tool_result' && event['callId'] === 'call-patch',
+    )
+    expect(result).toBeDefined()
+    const parsed = JSON.parse(String(result?.['text'])) as {
+      ok: boolean
+      applied: boolean
+      revision: number
+    }
+    expect(parsed.ok).toBe(true)
+    expect(parsed.applied).toBe(true)
+    expect(parsed.revision).toBe(1)
+    expect(events.some((event) => event.type === 'applied')).toBe(true)
+    const workflow = await ctx.datamarten.workflowService.getWorkflow(
+      task.id,
+      task.activeWorkflowId!,
+    )
+    expect(workflow.nodes.map((node) => node.id)).toEqual([
+      'node-editor-script',
+    ])
+  })
+
+  it('does not apply direct patches when autoApply is off', async () => {
+    const { ctx, chat, task } = await setup([
+      toolCall('call-patch', 'dm_chat_patch_workflow', {
+        operations: [
+          {
+            op: 'add_node',
+            typeKey: 'script.run',
+            nodeId: 'node-manual-script',
+            input: { script: 'console.log(1)' },
+          },
+        ],
+      }),
+      '当前为手动模式。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '添加脚本节点', undefined, {
+      workflowId: task.activeWorkflowId,
+      autoApply: false,
+    })
+    const events = await waitIdle(chat, info.sessionId)
+    const result = events.find(
+      (event) => event.type === 'tool_result' && event['callId'] === 'call-patch',
+    )
+    expect(result).toBeDefined()
+    const parsed = JSON.parse(String(result?.['text'])) as {
+      ok: boolean
+      applied: boolean
+      errorCode: string
+    }
+    expect(parsed.ok).toBe(false)
+    expect(parsed.applied).toBe(false)
+    expect(parsed.errorCode).toBe('manual-mode')
+    const workflow = await ctx.datamarten.workflowService.getWorkflow(
+      task.id,
+      task.activeWorkflowId!,
+    )
+    expect(workflow.nodes).toEqual([])
+  })
+
+  it('loads resource tools on demand instead of exposing them all upfront', async () => {
+    const { chat, task } = await setup([
+      toolCall('call-load', 'dm_chat_load_resource_tools', {
+        groups: ['tables'],
+      }),
+      toolCall('call-list', 'dm_chat_list_tables', {}),
+      '资源工具已加载。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '准备查看数据表')
+    const events = await waitIdle(chat, info.sessionId)
+    const result = events.find(
+      (event) => event.type === 'tool_result' && event['callId'] === 'call-load',
+    )
+    expect(result).toBeDefined()
+    const parsed = JSON.parse(String(result?.['text'])) as {
+      ok: boolean
+      addedTools: string[]
+      loadedGroups: string[]
+    }
+    expect(parsed.ok).toBe(true)
+    expect(parsed.addedTools).toContain('dm_chat_list_tables')
+    expect(parsed.addedTools).not.toContain('dm_chat_list_webapis')
+    expect(parsed.loadedGroups).toEqual(['tables'])
+    const listResult = events.find(
+      (event) => event.type === 'tool_result' && event['callId'] === 'call-list',
+    )
+    expect(listResult?.['isError']).toBe(false)
+    const listed = JSON.parse(String(listResult?.['text'])) as {
+      ok: boolean
+      tables: unknown[]
+    }
+    expect(listed.ok).toBe(true)
+    expect(listed.tables).toEqual([])
+  })
+
+  it('runs Scout through the Harness subagent service when available', async () => {
+    const { ctx, chat, task, fakeSubagents } = await setup(
+      [
+        toolCall('call-scout', 'dm_chat_scout_related_nodes', {
+          question: '分析关联节点',
+        }),
+        JSON.stringify({
+          summary: '流程为空',
+          keyNodes: [],
+          edges: [],
+          focusNodeIds: [],
+          missingInfo: [],
+          risks: [],
+        }),
+        '分析完成。',
+      ],
+      { subagents: true },
+    )
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '分析流程')
+    const events = await waitIdle(chat, info.sessionId)
+    expect(fakeSubagents?.starts).toBe(1)
+    const result = events.find(
+      (event) => event.type === 'tool_result' && event['callId'] === 'call-scout',
+    )
+    expect(result?.['isError']).toBe(false)
+    const parsed = JSON.parse(String(result?.['text'])) as {
+      ok: boolean
+      summary: string
+    }
+    expect(parsed.ok).toBe(true)
+    expect(parsed.summary).toBe('流程为空')
+  })
+
+  it('runs the Verifier through the Harness subagent service', async () => {
+    const { ctx, chat, task, fakeSubagents } = await setup(
+      [
+        toolCall('call-verify', 'dm_chat_verify_workflow', {}),
+        JSON.stringify({
+          ok: true,
+          summary: '校验通过',
+          issues: [],
+          suggestions: [],
+        }),
+        '校验完成。',
+      ],
+      { subagents: true },
+    )
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '校验当前流程')
+    const events = await waitIdle(chat, info.sessionId)
+    expect(fakeSubagents?.starts).toBe(1)
+    const result = events.find(
+      (event) => event.type === 'tool_result' && event['callId'] === 'call-verify',
+    )
+    expect(result?.['isError']).toBe(false)
+    const parsed = JSON.parse(String(result?.['text'])) as {
+      ok: boolean
+      summary: string
+      issues: unknown[]
+    }
+    expect(parsed.ok).toBe(true)
+    expect(parsed.summary).toBe('校验通过')
+    expect(parsed.issues).toEqual([])
+  })
+  it('remembers user corrections and injects task memory on later turns', async () => {
+    const { chat, task, adapter, dataDir } = await setup([
+      toolCall('call-remember', 'dm_chat_remember', {
+        kind: 'correction',
+        topic: 'playwright',
+        content: '网页采集必须使用 Playwright，不要用普通 HTTP',
+        priority: 'high',
+        source: 'user-correction',
+        sourceText: '不要用普通 HTTP，改用 Playwright',
+      }),
+      '已记住。',
+      '好的。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(
+      info.sessionId,
+      '不对，网页采集应该使用 Playwright，不要用普通 HTTP',
+    )
+    const firstEvents = await waitIdle(chat, info.sessionId)
+    const toolResult = firstEvents.find(
+      (event) =>
+        event.type === 'tool_result' &&
+        event['callId'] === 'call-remember',
+    )
+    expect(toolResult?.['isError']).toBe(false)
+    const store = new FileTaskMemoryStore(dataDir)
+    const entries = await store.list(task.id)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({
+      kind: 'correction',
+      content: '网页采集必须使用 Playwright，不要用普通 HTTP',
+      priority: 'high',
+      source: 'user-correction',
+    })
+
+    const beforeSeq = Math.max(
+      0,
+      ...chat.poll(info.sessionId, 0).map((event) => event.seq),
+    )
+    await chat.send(info.sessionId, '继续')
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      const newer = chat.poll(info.sessionId, beforeSeq)
+      if (
+        newer.some(
+          (event) =>
+            event.type === 'status' && event['state'] === 'idle',
+        )
+      ) {
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    const serialized = adapter.requests
+      .map((request) => JSON.stringify(request))
+      .join('\n')
+    expect(serialized).toContain('当前任务记忆')
+    expect(serialized).toContain('网页采集必须使用 Playwright，不要用普通 HTTP')
+  })
+
+  it('auto-captures explicit remember instructions and includes them immediately', async () => {
+    const { chat, task, adapter, dataDir } = await setup(['收到。'])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    const message = '记住：标准表名必须是预采集表、结果表、已采集表'
+    await chat.send(info.sessionId, message)
+    await waitIdle(chat, info.sessionId)
+    const store = new FileTaskMemoryStore(dataDir)
+    const entries = await store.list(task.id)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({
+      kind: 'emphasis',
+      content: '标准表名必须是预采集表、结果表、已采集表',
+      priority: 'high',
+      source: 'user-explicit',
+    })
+    const serialized = adapter.requests
+      .map((request) => JSON.stringify(request))
+      .join('\n')
+    expect(serialized).toContain('当前任务记忆')
+    expect(serialized).toContain('预采集表、结果表、已采集表')
+  })
+
+  it('seeds and injects global memory into chat prompts', async () => {
+    const { chat, task, adapter, dataDir } = await setup(['好的。'])
+    const store = new FileTaskMemoryStore(dataDir)
+    const globalMemories = await store.list(GLOBAL_MEMORY_TASK_ID)
+    expect(
+      globalMemories.some((entry) =>
+        entry.content.includes('Playwright 关闭节点'),
+      ),
+    ).toBe(true)
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '继续')
+    await waitIdle(chat, info.sessionId)
+    const serialized = adapter.requests
+      .map((request) => JSON.stringify(request))
+      .join('\n')
+    expect(serialized).toContain('[全局]')
+    expect(serialized).toContain('Playwright 关闭节点')
+  })
+
+  it('auto-captures explicit global remember instructions', async () => {
+    const { chat, task, dataDir } = await setup(['收到。'])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(
+      info.sessionId,
+      '记住：以后所有任务都只在任务结束时关闭 Playwright，放到全局记忆',
+    )
+    await waitIdle(chat, info.sessionId)
+    const store = new FileTaskMemoryStore(dataDir)
+    expect(await store.list(task.id)).toEqual([])
+    const globalMemories = await store.list(GLOBAL_MEMORY_TASK_ID)
+    expect(
+      globalMemories.some((entry) =>
+        entry.content.includes('只在任务结束时关闭 Playwright'),
+      ),
+    ).toBe(true)
+  })
+
+  it('denies creating a custom component without an explicit user request', async () => {
+    const { chat, task } = await setup([
+      toolCall('call-load', 'dm_chat_load_resource_tools', {
+        groups: ['components'],
+      }),
+      toolCall('call-create', 'dm_chat_create_component', {
+        id: 'auto_component',
+        title: '自动组件',
+        description: '不应被创建',
+        script: 'console.log(JSON.stringify({ ok: true }))',
+        inputFields: [],
+        outputFields: [],
+      }),
+      '已改用脚本执行节点。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '实现一个自定义解析逻辑')
+    const events = await waitIdle(chat, info.sessionId)
+    const result = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-create',
+    )
+    expect(result?.['isError']).toBe(true)
+    expect(String(result?.['text'])).toContain('没有明确要求')
+  })
+
+})

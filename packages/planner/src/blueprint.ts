@@ -1,0 +1,1997 @@
+/**
+ * Structural workflow planning before concrete node selection.
+ *
+ * A PlanningBrief captures explicit user constraints and matched task
+ * resources. A WorkflowBlueprint turns that brief into workflow roles, data
+ * tables, stages, and the capability groups needed by each stage. Only the
+ * capabilities selected by the blueprint enter the node-level planner prompt.
+ */
+
+import { z } from 'zod'
+import type {
+  CapabilityCatalog,
+  CapabilityGroupSummary,
+} from '@datamarten/catalog'
+import type { AgentRuntime, AgentRunResult } from '@datamarten/contracts'
+import {
+  renderTaskMemoryPrompt,
+  type TaskMemoryEntry,
+} from '@datamarten/core'
+import {
+  PlanValidationError,
+  type WorkflowPlan,
+} from './schema.ts'
+
+export const BLUEPRINT_TASK_TYPES = [
+  'collection',
+  'api_integration',
+  'data_processing',
+  'automation',
+  'other',
+] as const
+export type BlueprintTaskType = (typeof BLUEPRINT_TASK_TYPES)[number]
+
+export const BLUEPRINT_WORKFLOW_ROLES = [
+  'main',
+  'list_collect',
+  'detail_collect',
+  'processor',
+  'other',
+] as const
+export type BlueprintWorkflowRole = (typeof BLUEPRINT_WORKFLOW_ROLES)[number]
+
+export const BLUEPRINT_STAGE_KINDS = [
+  'browser_open',
+  'browser_collect',
+  'browser_request',
+  'api_call',
+  'submit_external',
+  'http_request',
+  'mcp_call',
+  'llm_extract',
+  'data_transform',
+  'table_read',
+  'table_write',
+  'condition',
+  'loop',
+  'subflow',
+  'file_process',
+  'script',
+  'other',
+] as const
+export type BlueprintStageKind = (typeof BLUEPRINT_STAGE_KINDS)[number]
+
+export const BLUEPRINT_TABLE_ROLES = [
+  'pre_collection',
+  'result',
+  'collected_marker',
+  'other',
+] as const
+export type BlueprintTableRole = (typeof BLUEPRINT_TABLE_ROLES)[number]
+
+export const BLUEPRINT_FIELD_TYPES = [
+  'string',
+  'integer',
+  'number',
+  'boolean',
+  'datetime',
+  'object',
+  'array',
+] as const
+export type BlueprintFieldType = (typeof BLUEPRINT_FIELD_TYPES)[number]
+
+export type PlanningConstraintKind =
+  | 'mustUseWebApi'
+  | 'mustUsePlaywright'
+  | 'mustUseTable'
+  | 'mustNotUseScript'
+  | 'mustNotCreateComponent'
+  | 'scopeOnly'
+  | 'outputField'
+
+/** One explicit, non-negotiable requirement extracted from the user goal. */
+export interface PlanningConstraint {
+  kind: PlanningConstraintKind
+  /** Method id, table id, or a short literal value depending on kind. */
+  value: string
+  reason: string
+  sourceText: string
+  providerName?: string
+  methodName?: string
+}
+
+/** Compact planning input derived from the goal and configured resources. */
+export interface PlanningBrief {
+  goal: string
+  planningMode: 'full' | 'focused'
+  target?: {
+    url?: string
+    siteName?: string
+  }
+  userConstraints: PlanningConstraint[]
+}
+
+export interface BlueprintField {
+  name: string
+  valueType: BlueprintFieldType
+  description?: string
+  required?: boolean
+}
+
+export interface BlueprintTable {
+  role: BlueprintTableRole
+  name: string
+  primaryKey: string[]
+  fields: BlueprintField[]
+  existingTableId?: string
+}
+
+export interface BlueprintWorkflow {
+  role: BlueprintWorkflowRole
+  name: string
+  responsibility: string
+  /** Filled when the workflow already exists or was auto-created. */
+  workflowId?: string
+}
+
+export interface BlueprintStageBindings {
+  webApiMethodId?: string
+  tableId?: string
+  tableName?: string
+  mustUsePlaywright?: boolean
+}
+
+export interface BlueprintStage {
+  id: string
+  workflowRole: BlueprintWorkflowRole
+  kind: BlueprintStageKind
+  title: string
+  inputs: string[]
+  outputs: string[]
+  capabilityGroups: string[]
+  bindings?: BlueprintStageBindings
+  /** For subflow stages: the target blueprint workflow role. */
+  targetWorkflowRole?: BlueprintWorkflowRole
+}
+
+export interface WorkflowBlueprint {
+  taskType: BlueprintTaskType
+  summary: string
+  target?: {
+    url?: string
+    siteName?: string
+  }
+  workflows: BlueprintWorkflow[]
+  tables: BlueprintTable[]
+  stages: BlueprintStage[]
+  assumptions: string[]
+  openQuestions: string[]
+}
+
+const blueprintFieldSchema = z.object({
+  name: z.string().min(1),
+  valueType: z.enum(BLUEPRINT_FIELD_TYPES),
+  description: z.string().optional(),
+  required: z.boolean().optional(),
+})
+
+const blueprintTableSchema = z.object({
+  role: z.enum(BLUEPRINT_TABLE_ROLES),
+  name: z.string().min(1),
+  primaryKey: z.array(z.string().min(1)).default([]),
+  fields: z.array(blueprintFieldSchema).min(1),
+  existingTableId: z.string().min(1).optional(),
+})
+
+const blueprintWorkflowSchema = z.object({
+  role: z.enum(BLUEPRINT_WORKFLOW_ROLES),
+  name: z.string().min(1),
+  responsibility: z.string().min(1),
+})
+
+const blueprintBindingsSchema = z.object({
+  webApiMethodId: z.string().min(1).optional(),
+  tableId: z.string().min(1).optional(),
+  tableName: z.string().min(1).optional(),
+  mustUsePlaywright: z.boolean().optional(),
+})
+
+const blueprintStageSchema = z.object({
+  id: z.string().min(1),
+  workflowRole: z.enum(BLUEPRINT_WORKFLOW_ROLES),
+  kind: z.enum(BLUEPRINT_STAGE_KINDS),
+  title: z.string().min(1),
+  inputs: z.array(z.string()).default([]),
+  outputs: z.array(z.string()).default([]),
+  capabilityGroups: z.array(z.string()).default([]),
+  bindings: blueprintBindingsSchema.optional(),
+  targetWorkflowRole: z.enum(BLUEPRINT_WORKFLOW_ROLES).optional(),
+})
+
+const blueprintSchema = z.object({
+  taskType: z.enum(BLUEPRINT_TASK_TYPES),
+  summary: z.string().min(1),
+  target: z
+    .object({
+      url: z.string().optional(),
+      siteName: z.string().optional(),
+    })
+    .optional(),
+  workflows: z.array(blueprintWorkflowSchema).min(1),
+  tables: z.array(blueprintTableSchema).default([]),
+  stages: z.array(blueprintStageSchema).default([]),
+  assumptions: z.array(z.string()).default([]),
+  openQuestions: z.array(z.string()).default([]),
+})
+
+const blueprintFieldJsonSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['name', 'valueType'],
+  properties: {
+    name: { type: 'string' },
+    valueType: { type: 'string', enum: [...BLUEPRINT_FIELD_TYPES] },
+    description: { type: 'string' },
+    required: { type: 'boolean' },
+  },
+} as const
+
+const blueprintTableJsonSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['role', 'name', 'primaryKey', 'fields'],
+  properties: {
+    role: { type: 'string', enum: [...BLUEPRINT_TABLE_ROLES] },
+    name: { type: 'string' },
+    primaryKey: { type: 'array', items: { type: 'string' } },
+    fields: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 40,
+      items: blueprintFieldJsonSchema,
+    },
+    existingTableId: { type: 'string' },
+  },
+} as const
+
+const blueprintStageJsonSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['id', 'workflowRole', 'kind', 'title'],
+  properties: {
+    id: { type: 'string' },
+    workflowRole: { type: 'string', enum: [...BLUEPRINT_WORKFLOW_ROLES] },
+    kind: { type: 'string', enum: [...BLUEPRINT_STAGE_KINDS] },
+    title: { type: 'string' },
+    inputs: { type: 'array', items: { type: 'string' } },
+    outputs: { type: 'array', items: { type: 'string' } },
+    capabilityGroups: {
+      type: 'array',
+      items: { type: 'string' },
+    },
+    bindings: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        webApiMethodId: { type: 'string' },
+        tableId: { type: 'string' },
+        tableName: { type: 'string' },
+        mustUsePlaywright: { type: 'boolean' },
+      },
+    },
+    targetWorkflowRole: {
+      type: 'string',
+      enum: [...BLUEPRINT_WORKFLOW_ROLES],
+    },
+  },
+} as const
+
+/** JSON Schema shown to the agent for WorkflowBlueprint output. */
+export const WORKFLOW_BLUEPRINT_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['taskType', 'summary', 'workflows'],
+  properties: {
+    taskType: { type: 'string', enum: [...BLUEPRINT_TASK_TYPES] },
+    summary: { type: 'string' },
+    target: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        url: { type: 'string' },
+        siteName: { type: 'string' },
+      },
+    },
+    workflows: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 8,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['role', 'name', 'responsibility'],
+        properties: {
+          role: { type: 'string', enum: [...BLUEPRINT_WORKFLOW_ROLES] },
+          name: { type: 'string' },
+          responsibility: { type: 'string' },
+        },
+      },
+    },
+    tables: {
+      type: 'array',
+      maxItems: 12,
+      items: blueprintTableJsonSchema,
+    },
+    stages: {
+      type: 'array',
+      maxItems: 40,
+      items: blueprintStageJsonSchema,
+    },
+    assumptions: {
+      type: 'array',
+      items: { type: 'string' },
+    },
+    openQuestions: {
+      type: 'array',
+      items: { type: 'string' },
+    },
+  },
+} as const
+
+/** Resources and hints available while deriving a planning brief. */
+export interface PlanningBriefOptions {
+  goal: string
+  analysis?: string
+  focusNodeIds?: string[]
+  workflow?: unknown
+  tables?: Array<{
+    id: string
+    name: string
+    fields?: Array<{ name: string; valueType?: string }>
+  }>
+  webApis?: Array<{
+    id: string
+    providerName?: string
+    name: string
+    title?: string
+    httpMethod?: string
+    path?: string
+    inputParams?: string[]
+  }>
+  mcpTools?: Array<{
+    serverId: string
+    serverName: string
+    name: string
+    title?: string
+    description?: string
+    inputParams?: string[]
+    destructive?: boolean
+  }>
+  /** User-confirmed task memories injected into planning prompts. */
+  taskMemories?: TaskMemoryEntry[]
+}
+
+/** Blueprint generation inputs shared by planner and authoring service. */
+export interface BlueprintGenerationOptions extends PlanningBriefOptions {
+  catalog: CapabilityCatalog
+  runtime: AgentRuntime
+  workflows?: Array<{
+    id: string
+    name: string
+    description?: string
+    params?: Array<{
+      name: string
+      type?: string
+      required?: boolean
+      description?: string
+    }>
+  }>
+  variables?: Array<{
+    id?: string
+    name: string
+    title?: string
+    valueType?: string
+    description?: string
+  }>
+  preset?: string
+  provider?: string
+  model?: string
+  signal?: AbortSignal
+  /** Existing workflow has nodes other than flow.start. */
+  hasExistingStructure?: boolean
+}
+
+function normalizeText(value: string): string {
+  return value.toLowerCase().replace(/\s+/gu, '')
+}
+
+function includesName(text: string, name: string | undefined): boolean {
+  if (name === undefined) return false
+  const normalizedName = normalizeText(name)
+  return normalizedName.length >= 2 && text.includes(normalizedName)
+}
+
+function longestCommonSubstring(left: string, right: string): number {
+  if (left.length === 0 || right.length === 0) return 0
+  let best = 0
+  let previous = new Array<number>(right.length + 1).fill(0)
+  for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
+    const current = new Array<number>(right.length + 1).fill(0)
+    for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
+      if (left[leftIndex - 1] === right[rightIndex - 1]) {
+        current[rightIndex] = (previous[rightIndex - 1] ?? 0) + 1
+        best = Math.max(best, current[rightIndex] ?? 0)
+      }
+    }
+    previous = current
+  }
+  return best
+}
+
+function methodRelevance(
+  method: NonNullable<PlanningBriefOptions['webApis']>[number],
+  text: string,
+): number {
+  const names = [method.name, method.title].filter(
+    (value): value is string => value !== undefined && value.trim().length > 0,
+  )
+  let score = 0
+  for (const name of names) {
+    const normalizedName = normalizeText(name)
+    if (normalizedName.length === 0) continue
+    if (text.includes(normalizedName)) {
+      score += 200 + normalizedName.length * 4
+    }
+    score += longestCommonSubstring(normalizedName, text) * 6
+    // CJK token overlap without a segmenter: matching bigrams still rank a
+    // method whose title shares concepts with the goal above unrelated ones.
+    if (/\p{Script=Han}/u.test(normalizedName)) {
+      for (let index = 0; index + 1 < normalizedName.length; index += 1) {
+        if (text.includes(normalizedName.slice(index, index + 2))) score += 4
+      }
+    }
+  }
+  return score
+}
+
+/** Extract user constraints and matched resources from a planning request. */
+export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief {
+  const goal = options.goal
+  const intentText = `${goal}\n${options.analysis ?? ''}`
+  const normalizedIntent = normalizeText(intentText)
+  const constraints: PlanningConstraint[] = []
+  const webApis = options.webApis ?? []
+
+  const explicitApiIntent =
+    /(?:web\s*api|api|接口|知识库|插件接口|接口方法)/iu.test(intentText)
+  const providerMatches = new Map<string, string>()
+  for (const method of webApis) {
+    const providerName = method.providerName?.trim()
+    if (
+      providerName !== undefined &&
+      providerName.length >= 2 &&
+      includesName(normalizedIntent, providerName)
+    ) {
+      providerMatches.set(providerName, providerName)
+    }
+  }
+
+  const addWebApiConstraint = (
+    method: NonNullable<PlanningBriefOptions['webApis']>[number],
+    reason: string,
+  ): void => {
+    if (
+      constraints.some(
+        (constraint) =>
+          constraint.kind === 'mustUseWebApi' &&
+          constraint.value === method.id,
+      )
+    ) {
+      return
+    }
+    const providerName = method.providerName?.trim()
+    const methodName = (method.title ?? method.name).trim()
+    constraints.push({
+      kind: 'mustUseWebApi',
+      value: method.id,
+      reason,
+      sourceText: [
+        providerName !== undefined && normalizedIntent.includes(normalizeText(providerName))
+          ? providerName
+          : '',
+        normalizedIntent.includes(normalizeText(methodName)) ? methodName : '',
+      ]
+        .filter((part) => part.length > 0)
+        .join(' / ') || goal,
+      ...(providerName !== undefined && providerName.length > 0
+        ? { providerName }
+        : {}),
+      ...(methodName.length > 0 ? { methodName } : {}),
+    })
+  }
+
+  if (providerMatches.size > 0) {
+    for (const providerName of providerMatches.values()) {
+      const providerMethods = webApis.filter(
+        (method) => method.providerName?.trim() === providerName,
+      )
+      if (providerMethods.length === 0) continue
+      const normalizedWithoutProvider = normalizeText(
+        intentText.replaceAll(providerName, ' '),
+      )
+      const best = [...providerMethods].sort((left, right) => {
+        const scoreDifference =
+          methodRelevance(right, normalizedWithoutProvider) -
+          methodRelevance(left, normalizedWithoutProvider)
+        if (scoreDifference !== 0) return scoreDifference
+        return (left.title ?? left.name).localeCompare(right.title ?? right.name)
+      })[0]
+      if (best !== undefined) {
+        addWebApiConstraint(
+          best,
+          `用户明确提到「${providerName}」，强制使用匹配度最高的 WebAPI 方法「${best.title ?? best.name}」`,
+        )
+      }
+    }
+  } else if (explicitApiIntent && webApis.length > 0) {
+    const ranked = [...webApis]
+      .map((method) => ({ method, score: methodRelevance(method, normalizedIntent) }))
+      .sort((left, right) => {
+        if (right.score !== left.score) return right.score - left.score
+        return (left.method.title ?? left.method.name).localeCompare(
+          right.method.title ?? right.method.name,
+        )
+      })
+    const best = ranked[0]
+    if (
+      best !== undefined &&
+      (best.score > 0 || webApis.length === 1)
+    ) {
+      addWebApiConstraint(
+        best.method,
+        `用户明确要求调用接口，强制使用匹配度最高的 WebAPI 方法「${best.method.title ?? best.method.name}」`,
+      )
+    }
+  }
+
+  const urlMatch = /https?:\/\/[^\s<>"'）)\]】，。；;]+/iu.exec(intentText)
+  const targetUrl = urlMatch?.[0]?.replace(/[.,;:!?]+$/u, '')
+  const websiteIntent =
+    targetUrl !== undefined ||
+    /(采集|抓取|爬取|爬虫|翻页|网页|网站|页面|浏览器|playwright|scrape|crawl|browse|html|dom)/iu.test(
+      intentText,
+    )
+  if (websiteIntent) {
+    constraints.push({
+      kind: 'mustUsePlaywright',
+      value: targetUrl ?? 'website-collection',
+      reason:
+        '网页/网站采集默认使用 Playwright 浏览器节点；需要浏览器会话的接口请求必须先用 Playwright 打开页面或建立会话',
+      sourceText: targetUrl ?? goal,
+    })
+  }
+  if (/(不要|禁止|不使用|勿用).{0,6}脚本|不用\s*script/iu.test(intentText)) {
+    constraints.push({
+      kind: 'mustNotUseScript',
+      value: 'script.run',
+      reason: '用户明确禁止使用脚本节点',
+      sourceText: goal,
+    })
+  }
+
+  let siteName: string | undefined
+  if (targetUrl !== undefined) {
+    try {
+      siteName = new URL(targetUrl).hostname
+    } catch {
+      siteName = undefined
+    }
+  }
+  return {
+    goal,
+    planningMode:
+      options.focusNodeIds !== undefined && options.focusNodeIds.length > 0
+        ? 'focused'
+        : 'full',
+    ...(targetUrl !== undefined || siteName !== undefined
+      ? {
+          target: {
+            ...(targetUrl !== undefined ? { url: targetUrl } : {}),
+            ...(siteName !== undefined ? { siteName } : {}),
+          },
+        }
+      : {}),
+    userConstraints: constraints,
+  }
+}
+
+/** Render the compact capability directory for blueprint prompts. */
+export function capabilityDirectoryText(catalog: CapabilityCatalog): string {
+  return catalog
+    .groups()
+    .map(
+      (group) =>
+        `- ${group.category}: ${group.subcategories
+          .map((subgroup) => `${group.category}/${subgroup.subcategory}(${subgroup.count})`)
+          .join(', ')}`,
+    )
+    .join('\n')
+}
+
+function workflowIdFrom(workflow: unknown): string | undefined {
+  if (workflow === null || typeof workflow !== 'object') return undefined
+  const record = workflow as Record<string, unknown>
+  if (typeof record['workflowId'] === 'string' && record['workflowId'].length > 0) {
+    return record['workflowId']
+  }
+  if (typeof record['id'] === 'string' && record['id'].length > 0) {
+    return record['id']
+  }
+  return undefined
+}
+
+function existingWorkflowSummary(workflow: unknown): string {
+  if (workflow === null || typeof workflow !== 'object') return '(none)'
+  const record = workflow as Record<string, unknown>
+  const rawNodes = record['nodes']
+  const nodes = Array.isArray(rawNodes)
+    ? rawNodes
+    : rawNodes !== null && typeof rawNodes === 'object'
+      ? Object.values(rawNodes)
+      : []
+  const summaries: string[] = []
+  for (const raw of nodes) {
+    if (raw === null || typeof raw !== 'object') continue
+    const node = raw as { id?: unknown; typeKey?: unknown; title?: unknown }
+    if (typeof node.id !== 'string') continue
+    summaries.push(
+      `- ${node.id} (${typeof node.typeKey === 'string' ? node.typeKey : '?'})` +
+        (typeof node.title === 'string' && node.title.length > 0
+          ? `: ${node.title}`
+          : ''),
+    )
+  }
+  const name = typeof record['name'] === 'string' ? record['name'] : '(unnamed)'
+  const description =
+    typeof record['description'] === 'string' && record['description'].trim().length > 0
+      ? ` — ${record['description'].trim()}`
+      : ''
+  return `Workflow: ${name}${description}\n${summaries.length > 0 ? summaries.join('\n') : '- (no nodes)'}`
+}
+
+/** Build the prompt that asks the model for a WorkflowBlueprint. */
+export function buildBlueprintPrompt(
+  options: BlueprintGenerationOptions,
+  brief: PlanningBrief,
+): string {
+  const webApis = options.webApis ?? []
+  const mcpTools = options.mcpTools ?? []
+  const tables = options.tables ?? []
+  const workflows = options.workflows ?? []
+  const variables = options.variables ?? []
+  const constraints =
+    brief.userConstraints.length === 0
+      ? '(none)'
+      : brief.userConstraints
+          .map(
+            (constraint) =>
+              `- ${constraint.kind}: ${constraint.value} — ${constraint.reason}` +
+              (constraint.providerName !== undefined
+                ? ` (provider=${constraint.providerName})`
+                : '') +
+              (constraint.methodName !== undefined
+                ? ` (method=${constraint.methodName})`
+                : ''),
+          )
+          .join('\n')
+  const hasExistingStructure = options.hasExistingStructure === true
+  const currentWorkflowId = workflowIdFrom(options.workflow)
+  const memoryText = renderTaskMemoryPrompt(options.taskMemories, {
+    ...(currentWorkflowId !== undefined
+      ? { workflowId: currentWorkflowId }
+      : {}),
+  })
+  return [
+    "You are DataMarten's workflow architect.",
+    'Before any node-level planning, decompose the user goal into a structured WorkflowBlueprint.',
+    'Do not choose concrete node typeKeys in the blueprint. Design workflow roles, data tables, ordered stages and capability groups.',
+    '',
+    '## Goal',
+    options.goal,
+    ...(options.analysis?.trim()
+      ? ['', '## Orchestrator analysis', options.analysis.trim()]
+      : []),
+    ...(memoryText.length > 0 ? ['', memoryText] : []),
+    '',
+    '## Planning brief',
+    `mode: ${brief.planningMode}`,
+    ...(brief.target?.url !== undefined ? [`targetUrl: ${brief.target.url}`] : []),
+    'Mandatory user constraints:',
+    constraints,
+    '',
+    '## Existing workflow',
+    existingWorkflowSummary(options.workflow),
+    `hasExistingStructure: ${hasExistingStructure ? 'true' : 'false'}`,
+    hasExistingStructure
+      ? 'Treat the Existing workflow above as the target workflow for this plan; use workflow role "main" for it unless its name/responsibility clearly matches another role.'
+      : '',
+    '',
+    '## Task workflows',
+    workflows.length === 0
+      ? '(none)'
+      : workflows
+          .map(
+            (workflow) =>
+              `- ${workflow.id} — ${workflow.name}` +
+              (workflow.description !== undefined
+                ? ` — ${workflow.description}`
+                : '') +
+              (workflow.params !== undefined && workflow.params.length > 0
+                ? ` — params: ${workflow.params
+                    .map(
+                      (param) =>
+                        `${param.name}:${param.type ?? 'string'}${param.required === true ? '*' : ''}`,
+                    )
+                    .join(', ')}`
+                : ''),
+          )
+          .join('\n'),
+    '',
+    '## Task input parameters',
+    variables.length === 0
+      ? '(none)'
+      : variables
+          .map(
+            (variable) =>
+              `- ${variable.name}${variable.valueType !== undefined ? `:${variable.valueType}` : ''}`,
+          )
+          .join('\n'),
+    '',
+    '## Existing task tables',
+    tables.length === 0
+      ? '(none)'
+      : tables
+          .map(
+            (table) =>
+              `- id=${table.id} name=${table.name}` +
+              (table.fields !== undefined && table.fields.length > 0
+                ? ` — fields: ${table.fields.map((field) => field.name).join(', ')}`
+                : ''),
+          )
+          .join('\n'),
+    '',
+    '## Configured WebAPI methods',
+    webApis.length === 0
+      ? '(none)'
+      : webApis
+          .map(
+            (method) =>
+              `- id=${method.id} provider=${method.providerName ?? ''} name=${method.name}` +
+              (method.title !== undefined ? ` title=${method.title}` : '') +
+              ` — ${method.httpMethod ?? 'GET'} ${method.path ?? ''}` +
+              (method.inputParams !== undefined && method.inputParams.length > 0
+                ? ` — inputs: ${method.inputParams.join(', ')}`
+                : ''),
+          )
+          .join('\n'),
+    '',
+    '## Configured MCP tools',
+    mcpTools.length === 0
+      ? '(none)'
+      : mcpTools
+          .map(
+            (tool) =>
+              `- server=${tool.serverId} (${tool.serverName}) tool=${tool.name}` +
+              (tool.title !== undefined ? ` title=${tool.title}` : '') +
+              (tool.destructive === true ? ' destructive' : ''),
+          )
+          .join('\n'),
+    '',
+    '## Capability directory',
+    'Only these category/subcategory groups exist. Choose the groups a stage actually needs.',
+    capabilityDirectoryText(options.catalog),
+    '',
+    '## Structural planning conventions',
+    '- Classify taskType first: collection, api_integration, data_processing, automation, or other.',
+    '- For full collection goals (a target URL and/or 采集/抓取/爬取/翻页/网页/网站, with no existing workflow structure), use the standard three-workflow framework:',
+    '  1) main: orchestration only; invoke the list-collection workflow, then the detail-collection workflow via subflow stages.',
+    '  2) list_collect: open/list page via Playwright, paginate/interact, extract list items, shape data, write the pre-collection table.',
+    '  3) detail_collect: read one pre-collection row, check whether already collected, open detail page via Playwright, extract detail, shape data, submit to external API when required, write the result table, mark collected, loop.',
+    '  For such full collection plans, design the standard three tables:',
+    '  - pre_collection（预采集表）: primary key should be a stable item id (for example 公告ID/记录ID), include URL and list fields, used as the work queue.',
+    '  - result（结果表）: primary key matches pre_collection, stores normalized result fields.',
+    '  - collected_marker（已采集表）: primary key matches pre_collection, marks processed items to skip duplicates.',
+    '  If exact site fields are unknown, create a minimal skeleton with ID/URL/status/timestamp fields and record the assumption.',
+    '- For existing workflows or focused/location-only changes, preserve the existing structure and scope; do not force the standard template.',
+    '- Data tables: reuse existing task tables when name/role matches and set existingTableId. For new tables set name, role, primaryKey, and typed fields. The runtime will auto-create missing tables and add missing fields.',
+    '- Tables and stages must use stable names/ids. Bind table stages with bindings.tableName or bindings.tableId.',
+    '- Explicit WebAPI requirements: when PlanningBrief.userConstraints has mustUseWebApi, include an api_call or submit_external stage with bindings.webApiMethodId equal to that exact method id. Never replace it with http_request or browser_request.',
+    '- Website collection and browser-session APIs use Playwright. A browser_request stage (Playwright HTTP request) MUST be preceded in the same workflow by a browser_open or browser_collect stage so Playwright opens the page/session first.',
+    '- Capability groups: choose only groups needed by each stage from the directory. Use data groups for ordinary shaping instead of script. Use script only for complex logic not expressible by data nodes.',
+    '- Do not create custom component stages.',
+    '- Task memory entries are user-confirmed rules: follow them unless the current goal explicitly overrides them.',
+    '- Every stage must declare workflowRole matching a workflows[].role. Stage order inside a workflow is execution order.',
+    '- Keep stage ids unique and concise.',
+    '- Do not invent WebAPI method ids, table ids, or workflow ids; use only ids from the sections above or leave existingTableId empty for a new table.',
+    '',
+    '## Output',
+    'Return one JSON object matching this JSON Schema:',
+    JSON.stringify(WORKFLOW_BLUEPRINT_JSON_SCHEMA),
+  ].join('\n')
+}
+
+/** Parse blueprint JSON from structured output or fenced assistant text. */
+export function parseWorkflowBlueprint(input: unknown): WorkflowBlueprint {
+  let value = input
+  if (typeof value === 'string') {
+    const text = value.trim()
+    const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/u.exec(text)
+    const candidate = fenced?.[1]?.trim() ?? text
+    try {
+      value = JSON.parse(candidate)
+    } catch (error) {
+      throw new PlanValidationError([
+        `blueprint is not valid JSON: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      ])
+    }
+  }
+  const parsed = blueprintSchema.safeParse(value)
+  if (!parsed.success) {
+    throw new PlanValidationError(
+      parsed.error.issues.map(
+        (issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`,
+      ),
+    )
+  }
+  const data = parsed.data
+  return {
+    taskType: data.taskType,
+    summary: data.summary,
+    ...(data.target !== undefined
+      ? {
+          target: {
+            ...(data.target.url !== undefined ? { url: data.target.url } : {}),
+            ...(data.target.siteName !== undefined
+              ? { siteName: data.target.siteName }
+              : {}),
+          },
+        }
+      : {}),
+    workflows: data.workflows,
+    tables: data.tables.map((table) => ({
+      role: table.role,
+      name: table.name,
+      primaryKey: table.primaryKey,
+      fields: table.fields.map((field) => ({
+        name: field.name,
+        valueType: field.valueType,
+        ...(field.description !== undefined
+          ? { description: field.description }
+          : {}),
+        ...(field.required !== undefined ? { required: field.required } : {}),
+      })),
+      ...(table.existingTableId !== undefined
+        ? { existingTableId: table.existingTableId }
+        : {}),
+    })),
+    stages: data.stages.map((stage) => ({
+      id: stage.id,
+      workflowRole: stage.workflowRole,
+      kind: stage.kind,
+      title: stage.title,
+      inputs: stage.inputs,
+      outputs: stage.outputs,
+      capabilityGroups: stage.capabilityGroups,
+      ...(stage.bindings !== undefined
+        ? {
+            bindings: {
+              ...(stage.bindings.webApiMethodId !== undefined
+                ? { webApiMethodId: stage.bindings.webApiMethodId }
+                : {}),
+              ...(stage.bindings.tableId !== undefined
+                ? { tableId: stage.bindings.tableId }
+                : {}),
+              ...(stage.bindings.tableName !== undefined
+                ? { tableName: stage.bindings.tableName }
+                : {}),
+              ...(stage.bindings.mustUsePlaywright !== undefined
+                ? { mustUsePlaywright: stage.bindings.mustUsePlaywright }
+                : {}),
+            },
+          }
+        : {}),
+      ...(stage.targetWorkflowRole !== undefined
+        ? { targetWorkflowRole: stage.targetWorkflowRole }
+        : {}),
+    })),
+    assumptions: data.assumptions,
+    openQuestions: data.openQuestions,
+  }
+}
+
+const ESSENTIAL_STAGE_GROUPS: Record<BlueprintStageKind, string[]> = {
+  browser_open: ['browser/session', 'browser/navigation'],
+  browser_collect: [
+    'browser/session',
+    'browser/navigation',
+    'browser/inspect',
+  ],
+  browser_request: ['browser/session', 'browser/network'],
+  api_call: ['network/api'],
+  submit_external: ['network/api'],
+  http_request: ['network/http'],
+  mcp_call: ['mcp/tool'],
+  llm_extract: ['ai/llm'],
+  data_transform: ['data/structure', 'data/json'],
+  table_read: ['data/table'],
+  table_write: ['data/table'],
+  condition: ['flow/control'],
+  loop: ['flow/control', 'data/table'],
+  subflow: ['flow/subflow'],
+  file_process: ['io/file'],
+  script: ['script/code'],
+  other: [],
+}
+
+const DEFAULT_STAGE_GROUPS: Record<BlueprintStageKind, string[]> = {
+  ...ESSENTIAL_STAGE_GROUPS,
+  browser_collect: [
+    'browser/session',
+    'browser/navigation',
+    'browser/inspect',
+    'browser/pointer',
+    'browser/input',
+    'browser/page',
+    'browser/network',
+  ],
+  browser_request: ['browser/session', 'browser/network'],
+  http_request: ['network/http', 'data/json'],
+  data_transform: ['data/structure', 'data/json', 'data/text'],
+  file_process: ['io/file', 'io/directory', 'office/excel', 'office/pdf'],
+}
+
+function allCatalogGroups(catalog: CapabilityCatalog): Set<string> {
+  const groups = new Set<string>()
+  for (const group of catalog.groups()) {
+    for (const subgroup of group.subcategories) {
+      groups.add(`${group.category}/${subgroup.subcategory}`)
+    }
+  }
+  return groups
+}
+
+function normalizeGroupName(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/\./gu, '/')
+    .replace(/\s+/gu, '')
+}
+
+const DEFAULT_COLLECTION_TABLES: BlueprintTable[] = [
+  {
+    role: 'pre_collection',
+    name: '预采集表',
+    primaryKey: ['记录ID'],
+    fields: [
+      { name: '记录ID', valueType: 'string', description: '列表项稳定唯一标识' },
+      { name: '标题', valueType: 'string' },
+      { name: '详情地址', valueType: 'string' },
+      { name: '采集状态', valueType: 'string', description: '待采集/已采集/失败' },
+      { name: '更新时间', valueType: 'string' },
+    ],
+  },
+  {
+    role: 'result',
+    name: '结果表',
+    primaryKey: ['记录ID'],
+    fields: [
+      { name: '记录ID', valueType: 'string', description: '与预采集表一致的主键' },
+      { name: '标题', valueType: 'string' },
+      { name: '内容', valueType: 'string' },
+      { name: '来源地址', valueType: 'string' },
+      { name: '采集时间', valueType: 'string' },
+    ],
+  },
+  {
+    role: 'collected_marker',
+    name: '已采集表',
+    primaryKey: ['记录ID'],
+    fields: [
+      { name: '记录ID', valueType: 'string', description: '已采集记录的唯一标识' },
+      { name: '采集时间', valueType: 'string' },
+      { name: '状态', valueType: 'string' },
+    ],
+  },
+]
+
+function makeDefaultCollectionStages(
+  tables: BlueprintTable[],
+): BlueprintStage[] {
+  const pre = tables.find((table) => table.role === 'pre_collection')
+  const detail = tables.find((table) => table.role === 'result')
+  const collected = tables.find((table) => table.role === 'collected_marker')
+  return [
+    {
+      id: 'main-run-list-collect',
+      workflowRole: 'main',
+      kind: 'subflow',
+      title: '运行列表采集流程',
+      inputs: [],
+      outputs: [],
+      capabilityGroups: ['flow/subflow'],
+      targetWorkflowRole: 'list_collect',
+    },
+    {
+      id: 'main-run-detail-collect',
+      workflowRole: 'main',
+      kind: 'subflow',
+      title: '运行详情采集流程',
+      inputs: [],
+      outputs: [],
+      capabilityGroups: ['flow/subflow'],
+      targetWorkflowRole: 'detail_collect',
+    },
+    {
+      id: 'list-open-list',
+      workflowRole: 'list_collect',
+      kind: 'browser_open',
+      title: '用 Playwright 打开列表页',
+      inputs: ['目标列表地址'],
+      outputs: [],
+      capabilityGroups: ['browser/session', 'browser/navigation'],
+      bindings: { mustUsePlaywright: true },
+    },
+    {
+      id: 'list-collect-list',
+      workflowRole: 'list_collect',
+      kind: 'browser_collect',
+      title: '翻页并采集列表项',
+      inputs: ['列表页面'],
+      outputs: ['列表项数组'],
+      capabilityGroups: [
+        'browser/inspect',
+        'browser/pointer',
+        'browser/page',
+      ],
+      bindings: { mustUsePlaywright: true },
+    },
+    {
+      id: 'list-shape-rows',
+      workflowRole: 'list_collect',
+      kind: 'data_transform',
+      title: '整理列表字段',
+      inputs: ['列表项数组'],
+      outputs: ['预采集记录数组'],
+      capabilityGroups: ['data/structure', 'data/json', 'data/text'],
+    },
+    {
+      id: 'list-write-preliminary',
+      workflowRole: 'list_collect',
+      kind: 'table_write',
+      title: '写入预采集表',
+      inputs: ['预采集记录数组'],
+      outputs: [],
+      capabilityGroups: ['data/table'],
+      ...(pre !== undefined ? { bindings: { tableName: pre.name } } : {}),
+    },
+    {
+      id: 'detail-read-prelist',
+      workflowRole: 'detail_collect',
+      kind: 'table_read',
+      title: '读取一条预采集记录',
+      inputs: [],
+      outputs: ['预采集记录'],
+      capabilityGroups: ['data/table'],
+      ...(pre !== undefined ? { bindings: { tableName: pre.name } } : {}),
+    },
+    {
+      id: 'detail-check-collected',
+      workflowRole: 'detail_collect',
+      kind: 'condition',
+      title: '检查是否已经采集',
+      inputs: ['预采集记录'],
+      outputs: ['是否继续'],
+      capabilityGroups: ['flow/control', 'data/table'],
+      ...(collected !== undefined
+        ? { bindings: { tableName: collected.name } }
+        : {}),
+    },
+    {
+      id: 'detail-open-detail',
+      workflowRole: 'detail_collect',
+      kind: 'browser_open',
+      title: '用 Playwright 打开详情页',
+      inputs: ['详情地址'],
+      outputs: [],
+      capabilityGroups: ['browser/session', 'browser/navigation'],
+      bindings: { mustUsePlaywright: true },
+    },
+    {
+      id: 'detail-collect-detail',
+      workflowRole: 'detail_collect',
+      kind: 'browser_collect',
+      title: '采集详情内容',
+      inputs: ['详情页面'],
+      outputs: ['详情原始字段'],
+      capabilityGroups: [
+        'browser/inspect',
+        'browser/pointer',
+        'browser/page',
+      ],
+      bindings: { mustUsePlaywright: true },
+    },
+    {
+      id: 'detail-shape-result',
+      workflowRole: 'detail_collect',
+      kind: 'data_transform',
+      title: '整理详情结果',
+      inputs: ['详情原始字段'],
+      outputs: ['详情结果记录'],
+      capabilityGroups: ['data/structure', 'data/json', 'data/text'],
+    },
+    {
+      id: 'detail-write-result',
+      workflowRole: 'detail_collect',
+      kind: 'table_write',
+      title: '写入结果表',
+      inputs: ['详情结果记录'],
+      outputs: [],
+      capabilityGroups: ['data/table'],
+      ...(detail !== undefined ? { bindings: { tableName: detail.name } } : {}),
+    },
+    {
+      id: 'detail-mark-collected',
+      workflowRole: 'detail_collect',
+      kind: 'table_write',
+      title: '登记已采集',
+      inputs: ['详情结果记录'],
+      outputs: [],
+      capabilityGroups: ['data/table'],
+      ...(collected !== undefined
+        ? { bindings: { tableName: collected.name } }
+        : {}),
+    },
+  ]
+}
+
+function ensurePrimaryKeyFields(table: BlueprintTable): void {
+  for (const key of table.primaryKey) {
+    if (!table.fields.some((field) => field.name === key)) {
+      table.fields.push({
+        name: key,
+        valueType: 'string',
+        required: true,
+      })
+    }
+  }
+}
+
+/**
+ * Normalize model blueprint output: valid capability groups, required
+ * collection structure, Playwright-open ordering, and mandatory bindings.
+ */
+export function normalizeWorkflowBlueprint(
+  blueprint: WorkflowBlueprint,
+  context: {
+    brief: PlanningBrief
+    catalog: CapabilityCatalog
+    hasExistingStructure?: boolean
+  },
+): WorkflowBlueprint {
+  const normalized: WorkflowBlueprint = {
+    ...blueprint,
+    ...(blueprint.target !== undefined ? { target: blueprint.target } : {}),
+    workflows: blueprint.workflows.map((workflow) => ({ ...workflow })),
+    tables: blueprint.tables.map((table) => ({
+      ...table,
+      primaryKey: [...table.primaryKey],
+      fields: table.fields.map((field) => ({ ...field })),
+    })),
+    stages: blueprint.stages.map((stage) => ({
+      ...stage,
+      inputs: [...stage.inputs],
+      outputs: [...stage.outputs],
+      capabilityGroups: [...stage.capabilityGroups],
+      ...(stage.bindings !== undefined ? { bindings: { ...stage.bindings } } : {}),
+    })),
+    assumptions: [...blueprint.assumptions],
+    openQuestions: [...blueprint.openQuestions],
+  }
+
+  // Keep workflow roles unique; duplicate roles are merged into the first.
+  const seenRoles = new Set<BlueprintWorkflowRole>()
+  normalized.workflows = normalized.workflows.filter((workflow) => {
+    if (seenRoles.has(workflow.role)) return false
+    seenRoles.add(workflow.role)
+    return true
+  })
+  for (const workflow of normalized.workflows) {
+    workflow.name = workflow.name.trim()
+    workflow.responsibility = workflow.responsibility.trim()
+  }
+  if (normalized.workflows.length === 0) {
+    normalized.workflows.push({
+      role: 'main',
+      name: '主流程',
+      responsibility: normalized.summary,
+    })
+  }
+
+  const standardCollection =
+    normalized.taskType === 'collection' &&
+    context.brief.planningMode === 'full' &&
+    context.hasExistingStructure !== true
+
+  if (standardCollection) {
+    const ensureWorkflow = (
+      role: BlueprintWorkflowRole,
+      name: string,
+      responsibility: string,
+    ): void => {
+      if (!normalized.workflows.some((workflow) => workflow.role === role)) {
+        normalized.workflows.push({ role, name, responsibility })
+      }
+    }
+    ensureWorkflow('main', '主流程', '编排列表采集与详情采集流程')
+    ensureWorkflow('list_collect', '列表采集', '打开列表页、翻页并写入预采集表')
+    ensureWorkflow('detail_collect', '详情采集', '读取预采集记录、采集详情并标记已采集')
+
+    const ensureTable = (
+      role: BlueprintTableRole,
+      fallback: BlueprintTable,
+    ): BlueprintTable => {
+      const existing = normalized.tables.find((table) => table.role === role)
+      if (existing !== undefined) return existing
+      const created = {
+        ...fallback,
+        primaryKey: [...fallback.primaryKey],
+        fields: fallback.fields.map((field) => ({ ...field })),
+      }
+      normalized.tables.push(created)
+      return created
+    }
+    ensureTable('pre_collection', DEFAULT_COLLECTION_TABLES[0]!)
+    ensureTable('result', DEFAULT_COLLECTION_TABLES[1]!)
+    ensureTable('collected_marker', DEFAULT_COLLECTION_TABLES[2]!)
+
+    const defaults = makeDefaultCollectionStages(normalized.tables)
+    for (const role of ['main', 'list_collect', 'detail_collect'] as const) {
+      if (!normalized.stages.some((stage) => stage.workflowRole === role)) {
+        normalized.stages.push(
+          ...defaults
+            .filter((stage) => stage.workflowRole === role)
+            .map((stage) => ({
+              ...stage,
+              inputs: [...stage.inputs],
+              outputs: [...stage.outputs],
+              capabilityGroups: [...stage.capabilityGroups],
+              ...(stage.bindings !== undefined
+                ? { bindings: { ...stage.bindings } }
+                : {}),
+            })),
+        )
+      }
+    }
+  }
+
+  const categoryGroups = new Map<string, CapabilityGroupSummary>()
+  for (const group of context.catalog.groups()) {
+    categoryGroups.set(group.category.toLowerCase(), group)
+  }
+  const validGroups = allCatalogGroups(context.catalog)
+  const workflowRoles = new Set(
+    normalized.workflows.map((workflow) => workflow.role),
+  )
+  const fallbackRole = normalized.workflows[0]!.role
+
+  // Unique stage ids.
+  const usedStageIds = new Set<string>()
+  for (const stage of normalized.stages) {
+    let id = stage.id.trim()
+    let suffix = 2
+    while (id.length === 0 || usedStageIds.has(id)) {
+      id = `${stage.id.trim() || 'stage'}-${suffix}`
+      suffix += 1
+    }
+    stage.id = id
+    usedStageIds.add(id)
+    if (!workflowRoles.has(stage.workflowRole)) {
+      stage.workflowRole = fallbackRole
+    }
+    const groups = new Set<string>()
+    const addGroup = (raw: string): void => {
+      const [category, subcategory] = normalizeGroupName(raw).split('/', 2)
+      if (category === undefined || subcategory === undefined) return
+      if (
+        !categoryGroups.get(category)?.subcategories.some(
+          (item) => item.subcategory?.toLowerCase() === subcategory,
+        )
+      ) {
+        return
+      }
+      if (validGroups.has(`${category}/${subcategory}`)) {
+        groups.add(`${category}/${subcategory}`)
+      }
+    }
+    const requestedGroups = stage.capabilityGroups.map(normalizeGroupName)
+    for (const group of requestedGroups) addGroup(group)
+    const fallbackGroups =
+      groups.size > 0 ? ESSENTIAL_STAGE_GROUPS[stage.kind] : DEFAULT_STAGE_GROUPS[stage.kind]
+    for (const group of fallbackGroups) addGroup(group)
+    stage.capabilityGroups = [...groups]
+  }
+
+  // A Playwright HTTP request stage must come after opening Playwright in the
+  // same workflow. Enforce the stage order even if the model omitted it.
+  const stagesByWorkflow = new Map<BlueprintWorkflowRole, BlueprintStage[]>()
+  for (const stage of normalized.stages) {
+    const list = stagesByWorkflow.get(stage.workflowRole) ?? []
+    list.push(stage)
+    stagesByWorkflow.set(stage.workflowRole, list)
+  }
+  for (const [role, stages] of stagesByWorkflow) {
+    const ordered: BlueprintStage[] = []
+    for (const stage of stages) {
+      if (stage.kind === 'browser_request') {
+        const hasPriorOpen = ordered.some(
+          (prior) =>
+            prior.kind === 'browser_open' || prior.kind === 'browser_collect',
+        )
+        if (!hasPriorOpen) {
+          let openId = `${stage.id}-open`
+          while (usedStageIds.has(openId)) openId = `${openId}-x`
+          usedStageIds.add(openId)
+          ordered.push({
+            id: openId,
+            workflowRole: role,
+            kind: 'browser_open',
+            title: '先用 Playwright 打开浏览器页面',
+            inputs: [],
+            outputs: [],
+            capabilityGroups: ['browser/session', 'browser/navigation'],
+            bindings: { mustUsePlaywright: true },
+          })
+        }
+        stage.bindings = { ...stage.bindings, mustUsePlaywright: true }
+      }
+      ordered.push(stage)
+    }
+    stagesByWorkflow.set(role, ordered)
+  }
+  normalized.stages = normalized.workflows.flatMap(
+    (workflow) => stagesByWorkflow.get(workflow.role) ?? [],
+  )
+
+  // Mandatory WebAPI constraints become explicit stage bindings.
+  for (const constraint of context.brief.userConstraints) {
+    if (constraint.kind !== 'mustUseWebApi') continue
+    let targetStage = normalized.stages.find(
+      (stage) =>
+        (stage.kind === 'submit_external' || stage.kind === 'api_call') &&
+        stage.bindings?.webApiMethodId === constraint.value,
+    )
+    if (targetStage === undefined) {
+      targetStage = normalized.stages.find(
+        (stage) =>
+          (stage.kind === 'submit_external' || stage.kind === 'api_call') &&
+          stage.bindings?.webApiMethodId === undefined,
+      )
+      if (targetStage !== undefined) {
+        targetStage.bindings = {
+          ...targetStage.bindings,
+          webApiMethodId: constraint.value,
+        }
+        if (!targetStage.capabilityGroups.includes('network/api')) {
+          targetStage.capabilityGroups.push('network/api')
+        }
+      }
+    }
+    if (targetStage === undefined) {
+      const detailWorkflow = normalized.workflows.find(
+        (workflow) => workflow.role === 'detail_collect',
+      )
+      const role = detailWorkflow?.role ?? normalized.workflows.at(-1)!.role
+      let id = `required-webapi-${constraint.value}`
+      while (usedStageIds.has(id)) id = `${id}-x`
+      usedStageIds.add(id)
+      const titleParts = [constraint.providerName, constraint.methodName].filter(
+        (part): part is string => part !== undefined && part.length > 0,
+      )
+      const requiredStage: BlueprintStage = {
+        id,
+        workflowRole: role,
+        kind: 'submit_external',
+        title: `调用 ${titleParts.length > 0 ? titleParts.join(' / ') : 'WebAPI'} 接口`,
+        inputs: [],
+        outputs: [],
+        capabilityGroups: ['network/api'],
+        bindings: { webApiMethodId: constraint.value },
+      }
+      const firstTableWriteIndex = normalized.stages.findIndex(
+        (stage) =>
+          stage.workflowRole === role && stage.kind === 'table_write',
+      )
+      if (firstTableWriteIndex >= 0) {
+        normalized.stages.splice(firstTableWriteIndex, 0, requiredStage)
+      } else {
+        normalized.stages.push(requiredStage)
+      }
+    }
+  }
+
+  // Mandatory Playwright constraint: ensure some browser stage is present.
+  for (const constraint of context.brief.userConstraints) {
+    if (constraint.kind !== 'mustUsePlaywright') continue
+    const browserStage = normalized.stages.find(
+      (stage) =>
+        stage.kind === 'browser_collect' ||
+        stage.kind === 'browser_open' ||
+        stage.kind === 'browser_request',
+    )
+    if (browserStage !== undefined) {
+      browserStage.bindings = {
+        ...browserStage.bindings,
+        mustUsePlaywright: true,
+      }
+      continue
+    }
+    const preferredWorkflow =
+      normalized.workflows.find((workflow) => workflow.role === 'detail_collect') ??
+      normalized.workflows.find((workflow) => workflow.role === 'list_collect') ??
+      normalized.workflows[0]!
+    let id = 'required-playwright'
+    while (usedStageIds.has(id)) id = `${id}-x`
+    usedStageIds.add(id)
+    normalized.stages.push({
+      id,
+      workflowRole: preferredWorkflow.role,
+      kind: 'browser_collect',
+      title: '使用 Playwright 打开并采集网页',
+      inputs: constraint.value !== 'website-collection' ? [constraint.value] : [],
+      outputs: [],
+      capabilityGroups: [...DEFAULT_STAGE_GROUPS.browser_collect],
+      bindings: { mustUsePlaywright: true },
+    })
+  }
+
+  for (const table of normalized.tables) {
+    ensurePrimaryKeyFields(table)
+  }
+  // Map stage tableName bindings to table ids when an existing table is known.
+  for (const stage of normalized.stages) {
+    if (stage.bindings?.tableId === undefined && stage.bindings?.tableName !== undefined) {
+      const table = normalized.tables.find(
+        (item) =>
+          item.existingTableId !== undefined &&
+          item.name.trim().toLowerCase() === stage.bindings!.tableName!.trim().toLowerCase(),
+      )
+      if (table?.existingTableId !== undefined) {
+        stage.bindings.tableId = table.existingTableId
+      }
+    }
+  }
+
+  return normalized
+}
+
+export interface BlueprintGenerationResult {
+  blueprint: WorkflowBlueprint
+  text: string
+  usage?: {
+    inputTokens?: number
+    outputTokens?: number
+  }
+  sessionId?: string
+}
+
+/** Ask the runtime for a normalized WorkflowBlueprint. */
+export async function generateWorkflowBlueprint(
+  options: BlueprintGenerationOptions,
+  brief: PlanningBrief = buildPlanningBrief(options),
+): Promise<BlueprintGenerationResult> {
+  const prompt = buildBlueprintPrompt(options, brief)
+  const result: AgentRunResult = await options.runtime.run({
+    prompt,
+    outputSchema: WORKFLOW_BLUEPRINT_JSON_SCHEMA,
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    ...(options.preset !== undefined ? { preset: options.preset } : {}),
+    ...(options.provider !== undefined ? { provider: options.provider } : {}),
+    ...(options.model !== undefined ? { model: options.model } : {}),
+  })
+  const parsed = parseWorkflowBlueprint(
+    result.structured !== undefined
+      ? JSON.stringify(result.structured)
+      : result.text,
+  )
+  const blueprint = normalizeWorkflowBlueprint(parsed, {
+    brief,
+    catalog: options.catalog,
+    ...(options.hasExistingStructure !== undefined
+      ? { hasExistingStructure: options.hasExistingStructure }
+      : {}),
+  })
+  return {
+    blueprint,
+    text: result.text,
+    ...(result.usage !== undefined ? { usage: result.usage } : {}),
+    ...(result.sessionId !== undefined ? { sessionId: result.sessionId } : {}),
+  }
+}
+
+/** Deterministic capability groups for a brief when no model blueprint exists. */
+export function groupsForBrief(
+  brief: PlanningBrief,
+  hasExistingStructure = false,
+): string[] {
+  const groups = new Set<string>()
+  const intentText = brief.goal
+  const hasWebApi = brief.userConstraints.some(
+    (constraint) => constraint.kind === 'mustUseWebApi',
+  )
+  const hasPlaywright = brief.userConstraints.some(
+    (constraint) => constraint.kind === 'mustUsePlaywright',
+  )
+  if (hasWebApi || /(api|接口|知识库|webapi)/iu.test(intentText)) {
+    groups.add('network/api')
+    groups.add('data/json')
+  } else if (/(http|接口|请求)/iu.test(intentText)) {
+    groups.add('network/http')
+    groups.add('data/json')
+  }
+  if (hasPlaywright || /(网页|网站|页面|浏览器|playwright|采集|抓取|爬取|翻页)/iu.test(intentText)) {
+    for (const group of DEFAULT_STAGE_GROUPS.browser_collect) groups.add(group)
+    groups.add('data/table')
+    groups.add('data/structure')
+    groups.add('data/json')
+  }
+  if (/(表|table|写入|查询|读取)/iu.test(intentText)) groups.add('data/table')
+  if (/(数据|字段|对象|整理|转换|清洗|格式化)/iu.test(intentText)) {
+    groups.add('data/structure')
+    groups.add('data/json')
+    groups.add('data/text')
+  }
+  if (/(文件|excel|pdf|表格)/iu.test(intentText)) {
+    groups.add('io/file')
+    groups.add('office/excel')
+    groups.add('office/pdf')
+  }
+  if (/(mcp|工具服务)/iu.test(intentText)) groups.add('mcp/tool')
+  if (/(脚本|script)/iu.test(intentText)) groups.add('script/code')
+  if (/(流程|子流程|采集流程|编排)/iu.test(intentText)) groups.add('flow/subflow')
+  if (/(判断|条件|是否)/iu.test(intentText)) groups.add('flow/control')
+  if (/(时间|日期)/iu.test(intentText)) groups.add('data/datetime')
+  if (/(llm|大模型|模型抽取|ai)/iu.test(intentText)) groups.add('ai/llm')
+  if (!hasExistingStructure) {
+    groups.add('data/table')
+  }
+  return [...groups]
+}
+
+/** Normalize and collect capability groups used by a blueprint. */
+export function groupsForBlueprint(blueprint: WorkflowBlueprint): string[] {
+  const groups = new Set<string>()
+  for (const stage of blueprint.stages) {
+    for (const group of stage.capabilityGroups) groups.add(group)
+    if (stage.kind === 'browser_request') {
+      groups.add('browser/session')
+      groups.add('browser/network')
+    }
+    const methodId = stage.bindings?.webApiMethodId
+    if (methodId !== undefined) groups.add('network/api')
+  }
+  if (groups.size === 0) groups.add('flow/control')
+  return [...groups]
+}
+
+/** Scope mandatory constraints to the workflow that owns the matching stage. */
+export function scopePlanningBrief(
+  brief: PlanningBrief,
+  blueprint: WorkflowBlueprint,
+  workflowRole: BlueprintWorkflowRole,
+): PlanningBrief {
+  const roleStages = blueprint.stages.filter(
+    (stage) => stage.workflowRole === workflowRole,
+  )
+  const scopedConstraints = brief.userConstraints.filter((constraint) => {
+    if (constraint.kind === 'mustUseWebApi') {
+      return roleStages.some(
+        (stage) => stage.bindings?.webApiMethodId === constraint.value,
+      )
+    }
+    if (constraint.kind === 'mustUsePlaywright') {
+      return roleStages.some(
+        (stage) =>
+          stage.kind === 'browser_collect' ||
+          stage.kind === 'browser_open' ||
+          stage.kind === 'browser_request' ||
+          stage.bindings?.mustUsePlaywright === true,
+      )
+    }
+    return true
+  })
+  return { ...brief, userConstraints: scopedConstraints }
+}
+
+/** Select only the capabilities needed by the brief/blueprint plus light search. */
+export function selectPlannerCandidates(options: {
+  catalog: CapabilityCatalog
+  brief: PlanningBrief
+  blueprint?: WorkflowBlueprint
+  workflowRole?: BlueprintWorkflowRole
+  workflow?: unknown
+  maxCandidates?: number
+}): import('@datamarten/catalog').CapabilitySummary[] {
+  const { catalog } = options
+  const known = new Map(catalog.list().map((item) => [item.typeKey, item]))
+  const selected = new Map<string, import('@datamarten/catalog').CapabilitySummary>()
+  const relevantBlueprint =
+    options.blueprint !== undefined && options.workflowRole !== undefined
+      ? {
+          ...options.blueprint,
+          stages: options.blueprint.stages.filter(
+            (stage) => stage.workflowRole === options.workflowRole,
+          ),
+        }
+      : options.blueprint
+  const groups = new Set(
+    relevantBlueprint !== undefined
+      ? groupsForBlueprint(relevantBlueprint)
+      : groupsForBrief(options.brief),
+  )
+  const webApiRequired =
+    groups.has('network/api') ||
+    options.brief.userConstraints.some(
+      (constraint) => constraint.kind === 'mustUseWebApi',
+    ) ||
+    existingNodeTypes(options.workflow).some(
+      (typeKey) => typeKey === 'api.method',
+    )
+  const add = (typeKey: string): void => {
+    if (typeKey === 'api.plugin') return
+    if (typeKey === 'api.method' && !webApiRequired) return
+    const summary = known.get(typeKey)
+    if (summary !== undefined && !selected.has(typeKey)) selected.set(typeKey, summary)
+  }
+  const addGroup = (group: string): void => {
+    const [category, subcategory] = group.split('/', 2)
+    if (category === undefined || subcategory === undefined) return
+    for (const summary of catalog.search({ category, subcategory, limit: 200 })) {
+      add(summary.typeKey)
+    }
+  }
+
+  // Core flow/fallback capabilities only; never dump whole categories.
+  for (const typeKey of [
+    'flow.if',
+    'flow.exception',
+    'workflow.run',
+    'script.run',
+  ]) {
+    add(typeKey)
+  }
+  const searchText = `${options.brief.goal}\n${options.brief.userConstraints
+    .map((constraint) => `${constraint.providerName ?? ''} ${constraint.methodName ?? ''}`)
+    .join(' ')}`.trim()
+  for (const candidate of catalog.search({
+    text: searchText,
+    limit: options.maxCandidates ?? 10,
+  })) {
+    add(candidate.typeKey)
+  }
+  for (const group of groups) addGroup(group)
+  if (
+    options.brief.userConstraints.some(
+      (constraint) => constraint.kind === 'mustUseWebApi',
+    )
+  ) {
+    add('api.method')
+  }
+  if (
+    options.brief.userConstraints.some(
+      (constraint) => constraint.kind === 'mustUsePlaywright',
+    )
+  ) {
+    addGroup('browser/session')
+    addGroup('browser/navigation')
+  }
+  for (const typeKey of existingNodeTypes(options.workflow)) add(typeKey)
+  return [...selected.values()]
+}
+
+function existingNodeTypes(workflow: unknown): string[] {
+  if (workflow === null || typeof workflow !== 'object') return []
+  const rawNodes = (workflow as { nodes?: unknown }).nodes
+  const nodes = Array.isArray(rawNodes)
+    ? rawNodes
+    : rawNodes !== null && typeof rawNodes === 'object'
+      ? Object.values(rawNodes)
+      : []
+  const types = new Set<string>()
+  for (const raw of nodes) {
+    if (raw === null || typeof raw !== 'object') continue
+    const typeKey = (raw as { typeKey?: unknown }).typeKey
+    if (typeof typeKey === 'string' && typeKey.length > 0) types.add(typeKey)
+  }
+  return [...types]
+}
+
+export interface PlanRequirementContext {
+  brief: PlanningBrief
+  blueprint?: WorkflowBlueprint
+  workflow?: unknown
+}
+
+/** Check mandatory requirements and the Playwright-open precondition. */
+export function validatePlanRequirements(
+  plan: WorkflowPlan,
+  context: PlanRequirementContext,
+): string[] {
+  const issues: string[] = []
+  const activeSteps = plan.steps.filter((step) => (step.action ?? 'add') !== 'delete')
+  const deletedNodeIds = new Set(
+    plan.steps
+      .filter((step) => step.action === 'delete' && step.nodeId !== undefined)
+      .map((step) => step.nodeId!),
+  )
+  const existingNodes = collectWorkflowNodes(context.workflow)
+  const existingApiMethods = new Set<string>()
+  for (const node of existingNodes) {
+    if (node.typeKey !== 'api.method' || deletedNodeIds.has(node.id)) continue
+    if (typeof node.input?.method === 'string') existingApiMethods.add(node.input.method)
+    const methodField = Array.isArray(node.input?.children)
+      ? (node.input.children as Array<{ name?: unknown; value?: unknown }>).find(
+          (child) => child.name === 'method',
+        )
+      : undefined
+    if (typeof methodField?.value === 'string') existingApiMethods.add(methodField.value)
+  }
+  for (const constraint of context.brief.userConstraints) {
+    if (constraint.kind === 'mustUseWebApi') {
+      const methodId = constraint.value
+      const plannedMethodIds = activeSteps
+        .filter((step) => step.typeKey === 'api.method')
+        .map((step) => {
+          const method = step.input?.method
+          if (typeof method === 'string') return method
+          if (method !== null && typeof method === 'object') {
+            const value = (method as { value?: unknown }).value
+            if (typeof value === 'string') return value
+          }
+          return undefined
+        })
+        .filter((value): value is string => value !== undefined)
+      const hasApiMethod =
+        plannedMethodIds.includes(methodId) ||
+        (existingApiMethods.has(methodId) &&
+          !activeSteps.some(
+            (step) =>
+              step.typeKey === 'api.method' &&
+              step.action === 'update' &&
+              step.input?.method !== undefined &&
+              step.input.method !== methodId,
+          ))
+      if (!hasApiMethod) {
+        const label = [constraint.providerName, constraint.methodName]
+          .filter((part): part is string => part !== undefined && part.length > 0)
+          .join(' / ')
+        issues.push(
+          `mandatory constraint mustUseWebApi: user explicitly requires WebAPI method ${
+            label.length > 0 ? `"${label}" ` : ''
+          }(id=${methodId}); plan must include api.method with input.method="${methodId}" and must not replace it with http.request or browser.playwright.request`,
+        )
+      }
+    } else if (constraint.kind === 'mustUsePlaywright') {
+      const hasPlaywright =
+        activeSteps.some((step) => step.typeKey.startsWith('browser.playwright.')) ||
+        existingNodes.some(
+          (node) =>
+            node.typeKey.startsWith('browser.playwright.') &&
+            !deletedNodeIds.has(node.id),
+        )
+      if (!hasPlaywright) {
+        issues.push(
+          'mandatory constraint mustUsePlaywright: website collection or browser-session work must use browser.playwright.* nodes instead of plain http.request',
+        )
+      }
+    } else if (constraint.kind === 'mustNotUseScript') {
+      if (activeSteps.some((step) => step.typeKey === 'script.run')) {
+        issues.push(
+          'mandatory constraint mustNotUseScript: user explicitly forbids script.run nodes; use preset nodes instead',
+        )
+      }
+    }
+  }
+
+  // Playwright HTTP request precondition: an upstream Playwright open node
+  // must exist in the same workflow (existing connected node or plan step).
+  issues.push(...validatePlaywrightRequestPrecondition(plan, context.workflow))
+  return issues
+}
+
+function collectWorkflowNodes(workflow: unknown): Array<{
+  id: string
+  typeKey: string
+  input?: Record<string, unknown>
+}> {
+  if (workflow === null || typeof workflow !== 'object') return []
+  const rawNodes = (workflow as { nodes?: unknown }).nodes
+  const nodes = Array.isArray(rawNodes)
+    ? rawNodes
+    : rawNodes !== null && typeof rawNodes === 'object'
+      ? Object.values(rawNodes)
+      : []
+  const result: Array<{ id: string; typeKey: string; input?: Record<string, unknown> }> = []
+  for (const raw of nodes) {
+    if (raw === null || typeof raw !== 'object') continue
+    const node = raw as Record<string, unknown>
+    if (typeof node['id'] !== 'string') continue
+    result.push({
+      id: node['id'],
+      typeKey: typeof node['typeKey'] === 'string' ? node['typeKey'] : '',
+      ...(node['input'] !== null && typeof node['input'] === 'object'
+        ? { input: node['input'] as Record<string, unknown> }
+        : {}),
+    })
+  }
+  return result
+}
+
+interface ExistingConnection {
+  id?: string
+  sourceId: string
+  targetId: string
+}
+
+function collectWorkflowConnections(workflow: unknown): ExistingConnection[] {
+  if (workflow === null || typeof workflow !== 'object') return []
+  const raw = (workflow as { connections?: unknown }).connections
+  const connections = Array.isArray(raw)
+    ? raw
+    : raw !== null && typeof raw === 'object'
+      ? Object.values(raw)
+      : []
+  const result: ExistingConnection[] = []
+  for (const item of connections) {
+    if (item === null || typeof item !== 'object') continue
+    const connection = item as Record<string, unknown>
+    const source =
+      typeof connection['sourceId'] === 'string'
+        ? connection['sourceId']
+        : connection['from'] !== null &&
+            typeof connection['from'] === 'object' &&
+            typeof (connection['from'] as { nodeId?: unknown }).nodeId === 'string'
+          ? ((connection['from'] as { nodeId: string }).nodeId)
+          : undefined
+    const target =
+      typeof connection['targetId'] === 'string'
+        ? connection['targetId']
+        : connection['to'] !== null &&
+            typeof connection['to'] === 'object' &&
+            typeof (connection['to'] as { nodeId?: unknown }).nodeId === 'string'
+          ? ((connection['to'] as { nodeId: string }).nodeId)
+          : undefined
+    if (source === undefined || target === undefined) continue
+    result.push({
+      ...(typeof connection['id'] === 'string' ? { id: connection['id'] } : {}),
+      sourceId: source,
+      targetId: target,
+    })
+  }
+  return result
+}
+
+function validatePlaywrightRequestPrecondition(
+  plan: WorkflowPlan,
+  workflow: unknown,
+): string[] {
+  const issues: string[] = []
+  const requestSteps = plan.steps.filter(
+    (step) =>
+      step.typeKey === 'browser.playwright.request' &&
+      (step.action ?? 'add') !== 'delete',
+  )
+  if (requestSteps.length === 0) return issues
+
+  const existingNodes = collectWorkflowNodes(workflow)
+  const existingNodeTypes = new Map(existingNodes.map((node) => [node.id, node.typeKey]))
+  const deletedNodeIds = new Set(
+    plan.steps
+      .filter((step) => step.action === 'delete' && step.nodeId !== undefined)
+      .map((step) => step.nodeId!),
+  )
+  // Build graph over workflow node ids. Plan step ids resolve to the existing
+  // node id for update steps or to the step id for new nodes.
+  const stepNodeId = new Map<string, string>()
+  const typeByNodeId = new Map<string, string>()
+  for (const [id, typeKey] of existingNodeTypes) {
+    if (!deletedNodeIds.has(id)) typeByNodeId.set(id, typeKey)
+  }
+  for (const step of plan.steps) {
+    const action = step.action ?? 'add'
+    if (action === 'delete') continue
+    const nodeId = action === 'update' && step.nodeId !== undefined
+      ? step.nodeId
+      : step.id
+    stepNodeId.set(step.id, nodeId)
+    typeByNodeId.set(nodeId, step.typeKey)
+  }
+
+  const upstream = new Map<string, Set<string>>()
+  const addEdge = (source: string, target: string): void => {
+    if (!upstream.has(target)) upstream.set(target, new Set())
+    upstream.get(target)!.add(source)
+  }
+  const removedConnectionIds = new Set(
+    (plan.connections ?? [])
+      .filter(
+        (edit) =>
+          edit.action === 'disconnect' && typeof edit.connectionId === 'string',
+      )
+      .map((edit) => edit.connectionId as string),
+  )
+  const removedEdges = new Set(
+    (plan.connections ?? [])
+      .filter(
+        (edit) =>
+          edit.action === 'disconnect' &&
+          edit.sourceNodeId !== undefined &&
+          edit.targetNodeId !== undefined,
+      )
+      .map((edit) => `${edit.sourceNodeId}->${edit.targetNodeId}`),
+  )
+  for (const connection of collectWorkflowConnections(workflow)) {
+    if (connection.id !== undefined && removedConnectionIds.has(connection.id)) {
+      continue
+    }
+    if (removedEdges.has(`${connection.sourceId}->${connection.targetId}`)) {
+      continue
+    }
+    addEdge(connection.sourceId, connection.targetId)
+  }
+  for (const edit of plan.connections ?? []) {
+    if (edit.action !== 'connect') continue
+    if (edit.sourceNodeId === undefined || edit.targetNodeId === undefined) {
+      continue
+    }
+    addEdge(
+      stepNodeId.get(edit.sourceNodeId) ?? edit.sourceNodeId,
+      stepNodeId.get(edit.targetNodeId) ?? edit.targetNodeId,
+    )
+  }
+  for (const step of plan.steps) {
+    if ((step.action ?? 'add') === 'delete') continue
+    const targetNodeId = stepNodeId.get(step.id) ?? step.id
+    for (const dependency of step.dependsOn ?? []) {
+      addEdge(
+        stepNodeId.get(dependency) ?? dependency,
+        targetNodeId,
+      )
+    }
+  }
+
+  const hasUpstreamOpen = (nodeId: string): boolean => {
+    const visited = new Set<string>()
+    const stack = [...(upstream.get(nodeId) ?? [])]
+    while (stack.length > 0) {
+      const current = stack.pop()!
+      if (visited.has(current)) continue
+      visited.add(current)
+      if (typeByNodeId.get(current) === 'browser.playwright.open') return true
+      for (const parent of upstream.get(current) ?? []) stack.push(parent)
+    }
+    return false
+  }
+
+  for (const step of requestSteps) {
+    const nodeId = stepNodeId.get(step.id) ?? step.id
+    if (!hasUpstreamOpen(nodeId)) {
+      issues.push(
+        `step "${step.id}" uses browser.playwright.request without a preceding browser.playwright.open node in the same workflow; open Playwright first (add an upstream browser.playwright.open step or keep an existing connected open node)`,
+      )
+    }
+  }
+  return issues
+}

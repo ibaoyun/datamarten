@@ -1,0 +1,21 @@
+{
+  "name": "@datamarten/core",
+  "description": "DataMarten domain model, workflow engine, run state, and capability contracts (no Harness dependency).",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/types/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/types/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "zod": "^4.6.6"
+  }
+}

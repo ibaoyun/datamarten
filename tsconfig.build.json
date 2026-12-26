@@ -1,0 +1,23 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/core" },
+    { "path": "./packages/contracts" },
+    { "path": "./packages/catalog" },
+    { "path": "./packages/storage" },
+    { "path": "./packages/dataset" },
+    { "path": "./packages/builtin" },
+    { "path": "./packages/executors" },
+    { "path": "./packages/service" },
+    { "path": "./packages/planner" },
+    { "path": "./packages/adapter-standalone" },
+    { "path": "./packages/adapter-harness" },
+    { "path": "./packages/bridge" },
+    { "path": "./packages/legacy-import" },
+    { "path": "./packages/mcp-server" },
+    { "path": "./packages/skills" },
+    { "path": "./packages/harness-client" },
+    { "path": "./apps/datamarten" },
+    { "path": "./apps/harness-host" }
+  ]
+}

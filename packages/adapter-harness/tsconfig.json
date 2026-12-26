@@ -1,0 +1,42 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../adapter-standalone"
+    },
+    {
+      "path": "../builtin"
+    },
+    {
+      "path": "../catalog"
+    },
+    {
+      "path": "../contracts"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../dataset"
+    },
+    {
+      "path": "../executors"
+    },
+    {
+      "path": "../planner"
+    },
+    {
+      "path": "../service"
+    },
+    {
+      "path": "../storage"
+    }
+  ]
+}

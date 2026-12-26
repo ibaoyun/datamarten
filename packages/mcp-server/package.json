@@ -1,0 +1,39 @@
+{
+  "name": "@datamarten/mcp-server",
+  "description": "DataMarten MCP server: workflow/catalog resources, task operations, and authoring tools over stdio and Streamable HTTP.",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "scripts": {
+    "start": "tsx src/cli.ts",
+    "bundle": "tsdown"
+  },
+  "dependencies": {
+    "@datamarten/builtin": "workspace:*",
+    "@datamarten/catalog": "workspace:*",
+    "@datamarten/contracts": "workspace:*",
+    "@datamarten/core": "workspace:*",
+    "@datamarten/executors": "workspace:*",
+    "@datamarten/planner": "workspace:*",
+    "@datamarten/service": "workspace:*",
+    "@datamarten/storage": "workspace:*",
+    "@modelcontextprotocol/server": "2.2.0",
+    "zod": "4.6.6",
+    "@modelcontextprotocol/node": "2.0.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.2.0",
+    "tsx": "^4.23.13"
+  }
+}

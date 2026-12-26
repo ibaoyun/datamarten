@@ -1,0 +1,9 @@
+# DataMarten Harness Desktop bundle layer.
+# The adapter serves the bundled Flutter Web editor from its package-local web/ directory.
+- insert:
+    - id: datamarten-adapter
+      name: '@datamarten/harness-desktop'
+      config:
+        editor: {}
+    - id: datamarten-skills
+      name: '@datamarten/harness-desktop/skills'

@@ -1,0 +1,46 @@
+{
+  "name": "@datamarten/harness-desktop",
+  "description": "DataMarten plugin bundle for Harness Desktop: host adapter, authoring skills, sidebar client and embedded editor.",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./skills": "./lib/skills.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js",
+    "lib/skills.js",
+    "web/**",
+    "skills/**",
+    "prompts/**",
+    "cordis.patch.yml",
+    "README.md",
+    "notices/**"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ],
+      "platform": "web"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.3-alpha.3 <0.3.0"
+  },
+  "dependencies": {
+    "playwright": "1.61.1"
+  },
+  "license": "MIT"
+}

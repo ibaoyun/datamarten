@@ -1,0 +1,29 @@
+{
+  "name": "@datamarten/planner",
+  "description": "AI workflow planner: turn a natural-language goal plus catalog candidates into a validated step plan.",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/types/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/types/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@datamarten/catalog": "workspace:*",
+    "@datamarten/contracts": "workspace:*",
+    "@datamarten/core": "workspace:*",
+    "@datamarten/service": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@datamarten/builtin": "workspace:*",
+    "@datamarten/executors": "workspace:*"
+  }
+}

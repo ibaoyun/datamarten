@@ -1,0 +1,44 @@
+{
+  "name": "@datamarten/root",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.28.5",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "pnpm run build:types && pnpm run build:bundles",
+    "build:types": "tsc -b tsconfig.build.json",
+    "build:bundles": "tsdown && pnpm --filter @datamarten/harness-client run bundle",
+    "typecheck": "tsc -b tsconfig.build.json",
+    "test": "vitest run",
+    "bundle:adapter": "pnpm --filter @datamarten/adapter-harness run bundle",
+    "bundle:skills": "pnpm --filter @datamarten/skills run bundle",
+    "bundle:client": "pnpm --filter @datamarten/harness-client run bundle",
+    "datamarten:notices": "node scripts/datamarten-notices.mjs",
+    "datamarten:perf": "tsx --tsconfig tsconfig.base.json scripts/datamarten-perf-gate.ts",
+    "datamarten:release-check": "node scripts/datamarten-release-check.mjs",
+    "package:datamarten-desktop": "node scripts/package-datamarten-desktop.mjs",
+    "package:datamarten-bundle": "node scripts/package-datamarten-bundle.mjs",
+    "flutter:get": "cd flutter && flutter pub get",
+    "flutter:test": "cd flutter && flutter test",
+    "flutter:build": "cd flutter && flutter build web --release --pwa-strategy=none --no-wasm-dry-run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.1",
+    "@types/react": "~19.3.2",
+    "@types/react-dom": "~19.3.0",
+    "esbuild": "^0.25.0",
+    "tsdown": "^0.22.2",
+    "tsx": "^4.23.13",
+    "typescript": "^6.0.3",
+    "vite-tsconfig-paths": "^6.1.1",
+    "vitest": "^4.1.11"
+  }
+}
