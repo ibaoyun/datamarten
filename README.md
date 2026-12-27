@@ -1,10 +1,18 @@
 # DataMarten
 
-**DataMarten 是 DeepSeek Harness 插件，用于在 Harness 中进行任务管理、网页数据采集和流程编排。**
+**DataMarten 是开源的 DeepSeek Harness 插件（MIT License），用于在 Harness 中进行任务管理、网页数据采集和流程编排。**
 
 安装后，Harness 侧边栏会出现 DataMarten 工作台。你可以在 Harness 中创建和管理采集任务、用可视化画布编排网页采集与数据处理流程，也可以直接用 AI 对话生成、修改和运行流程。
 
 DataMarten 将网页数据采集和流程编排集成到 DeepSeek Harness 中：用自然语言描述需求即可生成、修改和校验流程，并统一管理任务、数据表、变量、Web API、MCP 和自定义组件。
+
+## 开源
+
+DataMarten 使用 MIT License 开源，完整源代码公开，包括工作流内核、节点执行器、数据表、AI 编排、MCP 服务、Flutter Web 编辑器、Harness 适配器和插件打包脚本。
+
+- 可自由使用、修改、分发和二次开发；
+- 可自行审查代码、从源码构建并打包 Harness Desktop 插件；
+- 在本地运行，任务数据保存在本机。
 
 ## 能力
 
