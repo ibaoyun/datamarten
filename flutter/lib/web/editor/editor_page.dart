@@ -4616,18 +4616,15 @@ class _EditorPageState extends State<EditorPage> {
 
   void _handleCanvasPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
-    if (HardwareKeyboard.instance.isControlPressed) {
-      final factor = event.scrollDelta.dy > 0 ? 0.9 : 1.1;
-      final next = (_scale * factor).clamp(0.3, 2.2);
-      final local = event.localPosition;
-      setState(() {
-        _pan = local - (local - _pan) * (next / _scale);
-        _scale = next;
-      });
-      return;
-    }
+    final delta = event.scrollDelta.dy;
+    if (delta == 0) return;
+    final factor = math.exp(-delta * 0.0015);
+    final next = (_scale * factor).clamp(0.3, 2.2).toDouble();
+    if (next == _scale) return;
+    final local = event.localPosition;
     setState(() {
-      _pan -= event.scrollDelta;
+      _pan = local - (local - _pan) * (next / _scale);
+      _scale = next;
     });
   }
 
