@@ -193,6 +193,40 @@ describe('playwright action executor', () => {
     await manager.closeAll()
   })
 
+  it('reads whole page HTML when get_element_html selector is empty', async () => {
+    const manager = fakeManager([])
+    const session = await manager.acquire('task-1/run-1')
+    const pageHtml =
+      '<html><head><title>Example</title></head><body><p>whole page</p></body></html>'
+    const htmlElement = {
+      tagName: 'HTML',
+      outerHTML: pageHtml,
+      getAttribute: () => null,
+    }
+    const htmlLocator = {
+      count: async () => 1,
+      evaluate: async (fn: (element: unknown) => unknown) => fn(htmlElement),
+      innerHTML: async () =>
+        '<head><title>Example</title></head><body><p>whole page</p></body>',
+      locator: () => ({ count: async () => 0 }),
+    }
+    const calls: string[] = []
+    session.page.locator = ((selector: string) => {
+      calls.push(selector)
+      return selector === 'html' ? htmlLocator : { count: async () => 0 }
+    }) as never
+
+    const executor = new PlaywrightActionExecutor('get_element_html', {
+      manager,
+    })
+    const result = (await executor.execute(
+      context({ outer: true, includeIframes: false }),
+    )) as { html: string }
+    expect(result.html).toBe(pageHtml)
+    expect(calls).toEqual(['html'])
+    await manager.closeAll()
+  })
+
   it('uses the first existing selector and ignores later selectors', async () => {
     const manager = fakeManager([])
     const session = await manager.acquire('task-1/run-1')

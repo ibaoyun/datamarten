@@ -38,6 +38,10 @@ the transactional editing tools as the only write path.
   from preferred to fallback. The runtime uses the first selector that exists
   in the page and ignores later ones; do not concatenate multiple selectors
   into one string. Items may be `$nodeId/path` references.
+- Read page or element HTML with `browser.playwright.get_element_html`:
+  leave `selector` empty or use `["html"]`/`["body"]` for the whole page
+  (`outer: true` to include `<html>` tags), or provide element selector arrays.
+  Do not use `script.run` or `eval` to fetch or assemble page HTML.
 - Task memory entries injected into the prompt are user-confirmed rules; follow
   them unless the current user request explicitly overrides them.
 - Check configured WebAPI methods and use `api.method` when one matches. When

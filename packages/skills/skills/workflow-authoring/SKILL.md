@@ -58,6 +58,10 @@ whenToUse: Use when the user asks to create, change, explain, or repair a DataMa
   selector arrays ordered from preferred to fallback; the runtime takes the
   first selector that exists in the page and ignores later ones. Do not join
   multiple selectors into one string.
+- Read page or element HTML with `browser.playwright.get_element_html`: leave
+  `selector` empty or use `["html"]`/`["body"]` for the whole page
+  (`outer: true` for the `<html>` wrapper), or provide element selector arrays.
+  Do not use `script.run` or `eval` to fetch or assemble page HTML.
 - **Data nodes** (`data.object_make`, `data.json_parse`, `data.type_convert`,
   `data.first_not_null`, `data.operation`, `data.table_*`, etc.) are preferred
   over scripts for ordinary data shaping.

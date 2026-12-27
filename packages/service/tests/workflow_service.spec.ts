@@ -67,7 +67,7 @@ const extractType: NodeType = {
 
 const getElementHtmlType: NodeType = {
   typeKey: 'browser.playwright.get_element_html',
-  title: 'Playwright 元素 HTML',
+  title: 'Playwright 获取 HTML',
   description: 'Read element HTML.',
   version: 1,
   input: {

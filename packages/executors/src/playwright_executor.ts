@@ -782,13 +782,12 @@ export class PlaywrightActionExecutor implements NodeExecutor {
         return { x, y }
       }
       case 'get_element_html': {
-        const selectors = parsePlaywrightSelectors(
+        const parsedSelectors = parsePlaywrightSelectors(
           input.selector,
           input.selectors,
         )
-        if (selectors.length === 0) {
-          throw new Error('selector must be a non-empty string or array')
-        }
+        const selectors =
+          parsedSelectors.length > 0 ? parsedSelectors : ['html']
         const search = await searchFirstExistingPlaywrightLocator(
           page,
           selectors,

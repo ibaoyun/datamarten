@@ -264,7 +264,12 @@ function playwrightOutputForAction(action: string): PlaywrightOutputField[] {
       )
     case 'get_element_html':
       return withExtra(
-        pwField('html', 'string', '元素 HTML'),
+        pwField(
+          'html',
+          'string',
+          'HTML 内容',
+          '页面或元素的 HTML 源码。',
+        ),
         pwField(
           'iframes',
           'array',
@@ -1329,20 +1334,21 @@ function playwrightNodes(): NodeType[] {
         { title: '向下滚动', input: { operation: 'wheel', deltaY: 600 } },
       ],
     }),
-    playwrightNode('get_element_html', 'Playwright 元素 HTML', '读取元素 innerHTML/outerHTML，支持多个选择器依次尝试并合并 iframe 内容。', [
+    playwrightNode('get_element_html', 'Playwright 获取 HTML', '读取页面或元素的 HTML 源码：选择器留空或填 html/body 读取整页，或填具体元素读取其 innerHTML/outerHTML；支持多个选择器依次尝试并合并 iframe 内容。', [
       {
         name: 'selector',
         valueType: 'array',
         title: '选择器',
         description:
-          '按顺序尝试的 CSS 或 XPath 选择器列表；第一个在页面中存在的选择器生效，后续选择器会被忽略。每项支持引用前序节点输出。',
+          'CSS 或 XPath 选择器列表；留空读取整页 HTML（等价于 html）。按顺序尝试，第一个在页面中存在的选择器生效，后续选择器会被忽略。每项支持引用前序节点输出。',
       },
       {
         name: 'outer',
         valueType: 'boolean',
         defaultValue: false,
         title: '包含外层标签',
-        description: '开启后返回元素 outerHTML，关闭后返回 innerHTML。',
+        description:
+          '开启后返回元素 outerHTML，关闭后返回 innerHTML；读取整页 HTML 时开启可包含 <html> 外层标签。',
       },
       {
         name: 'includeIframes',
@@ -1352,9 +1358,17 @@ function playwrightNodes(): NodeType[] {
         description:
           '开启后读取选中元素内 iframe 的页面内容，在 html 中对应 iframe 标签后追加 div[data-datamarten-iframe-content] 内容，并在 iframes 输出中返回结构化结果；支持跨域 iframe，无法读取的 iframe 会忽略内容。',
       },
-    ], '需要抓取元素 HTML 时。', undefined, {
-      whenNotToUse: '需要抓取整个页面结构时使用 snapshot 或读取更大范围的选择器。',
+    ], '需要读取页面 HTML 源码或指定元素 HTML 时；整页 HTML 可留空选择器或使用 html/body。', undefined, {
+      whenNotToUse: '只需要可交互元素的 AI 友好结构快照时使用 snapshot；需要图片或 PDF 时使用 screenshot 或 pdf。',
       examples: [
+        {
+          title: '读取整页 HTML',
+          input: {},
+        },
+        {
+          title: '读取整页完整 HTML 标签',
+          input: { selector: ['html'], outer: true },
+        },
         {
           title: '读取详情容器及 iframe 内容',
           input: { selector: ['#detail'], includeIframes: true },
@@ -2779,7 +2793,7 @@ const RAW_BUILTIN_NODE_TYPES: NodeType[] = [
     whenToUse:
       '用户明确要求写代码，或预置节点确实无法表达的确定性转换、数据处理时；可通过脚本参数接收前序节点结果。',
     whenNotToUse:
-      '能用 HTTP/Playwright HTTP 请求、数据表、文本处理等预置节点组合完成时，不要用一个 script 节点包办抓取、解析和写表。',
+      '能用 HTTP/Playwright HTTP 请求、数据表、文本处理等预置节点组合完成时，不要用一个 script 节点包办抓取、解析和写表；读取当前浏览器页面或元素 HTML 应使用 browser.playwright.get_element_html，不要用脚本节点发起请求或拼接页面 HTML 代替。',
     examples: [
       {
         title: '传入参数并输出 JSON',

@@ -5610,7 +5610,7 @@ function playwrightOutputTitle(action: string, name: string): string {
     accepted: '是否已接受',
     x: 'X 坐标',
     y: 'Y 坐标',
-    html: '元素 HTML',
+    html: 'HTML 内容',
     viewport: '视口尺寸',
     matched: '是否匹配预期',
     result: '脚本执行结果',

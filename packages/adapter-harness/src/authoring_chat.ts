@@ -1220,7 +1220,8 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '用户消息中明确点名某个已配置的 WebAPI 服务、知识库或接口时，这是硬约束：必须从当前任务可用的 WebAPI 配置中查找该服务对应的接口方法（包括用户新建的 API 接入），按名称匹配度选择最匹配的方法，并使用 api.method 节点引用其 methodId，不得忽略，也不得改用 PW HTTP 请求或普通 HTTP 请求绕过。' +
       '只要存在匹配的已定义 WebAPI 方法，就必须使用 api.method 节点并引用其 methodId；计划生成后 planner 会校验该约束。' +
       'api.method 仅用于 WebAPI 管理中已定义的方法；任意未定义网站接口才使用 Playwright HTTP 请求或 HTTP 请求。\n' +
-      '网页采集默认优先使用 Playwright 浏览器节点：打开页面、等待、点击/翻页、填写、选择、读取元素 HTML/属性/页面信息/脚本求值；' +
+      '网页采集默认优先使用 Playwright 浏览器节点：打开页面、等待、点击/翻页、填写、选择、读取页面/元素 HTML、属性、页面信息；' +
+      '读取页面 HTML 源码或元素 HTML 必须使用 browser.playwright.get_element_html（整页 HTML 可留空 selector 或传 ["html"]/["body"]，需要外层标签时设 outer=true），不要用 script.run 写脚本发起请求或拼接 HTML 来获取页面 HTML；' +
       '需要调用接口时，若依赖浏览器登录态、Cookie、页面渲染或反爬环境，优先使用 browser.playwright.request（PW HTTP 请求）复用浏览器会话；' +
       '但使用 PW HTTP 请求前必须先用 Playwright 打开页面或建立会话（先有 browser.playwright.open），禁止把 PW HTTP 请求作为第一个浏览器节点。' +
       '只有确认接口是公开、简单、无状态且不需要浏览器会话/Cookie/JS 渲染/浏览器指纹时，才使用普通 http.request；不要默认用 http.request 替代 Playwright。\n' +
