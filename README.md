@@ -1,12 +1,20 @@
 # DataMarten
 
-**用自然语言编排采集与数据自动化流程。**
+**DataMarten 是 DeepSeek Harness 插件，用于在 Harness 中进行任务管理、网页数据采集和流程编排。**
 
-DataMarten 把网页采集、Web API、数据表、变量、脚本、MCP 和自定义组件统一到可视化流程中，让你直接通过 AI 对话生成、修改和运行流程，而不是从零拖节点、写脚本、拼接口。
+安装后，Harness 侧边栏会出现 DataMarten 工作台。你可以在 Harness 中创建和管理采集任务、用可视化画布编排网页采集与数据处理流程，也可以直接用 AI 对话生成、修改和运行流程。
 
-**解决的核心问题**：异构数据采集和自动化流程搭建门槛高、节点与参数配置繁琐、浏览器操作依赖脚本、接口和工具接入分散。DataMarten 用 **AI 编排 + 节点化能力 + 统一数据存储** 把这些工作收拢到一个本地工作台里。
+**解决的核心问题**：网页数据采集和自动化流程搭建门槛高、任务分散难管理、节点与参数配置繁琐、浏览器操作依赖脚本、接口和工具接入分散。DataMarten 用 **Harness 插件形态 + AI 编排 + 节点化能力 + 统一数据存储** 把这些工作收拢到 Harness 内。
 
 ## 核心能力
+
+### 任务管理与网页采集编排
+
+- 在 Harness 的 DataMarten 侧边栏中管理任务：创建、复制、导入导出、删除；
+- 任务分区管理，区分不同业务或环境的数据；
+- 在可视化画布中拖拽节点、连线编排网页采集和数据处理流程；
+- 单节点、单流程和整个任务运行，支持暂停、继续、停止、错误处理和运行历史；
+- 在任务卡片直接查看运行状态、节点错误、运行结果和输出参数。
 
 ### AI 编排流程
 
@@ -50,9 +58,9 @@ DataMarten 把网页采集、Web API、数据表、变量、脚本、MCP 和自�
 
 下面这些都可以直接在任务 AI 对话中尝试：
 
-**生成流程节点**
+**生成任务与流程节点**
 
-> 打开公告列表页，提取每条公告的标题、链接和发布日期，写入“公告”数据表；然后进入每条公告详情页提取正文，更新到对应记录。
+> 新建一个“公告采集”任务，创建主流程，打开公告列表页并提取每条公告的标题、链接和发布日期，写入“公告”数据表；然后进入每条公告详情页提取正文，更新到对应记录。
 
 > 在现有流程中加上异常处理：单条采集失败时写入“失败记录”表，然后继续下一条；流程结束时输出成功和失败数量。
 
@@ -76,9 +84,9 @@ DataMarten 把网页采集、Web API、数据表、变量、脚本、MCP 和自�
 
 ## 安装
 
-### 推荐方式：安装到 Harness Desktop（3 步）
+### 安装到 Harness Desktop（3 步）
 
-适合普通用户，**不需要安装 Node.js、Flutter 或数据库**。
+DataMarten 以 Harness Desktop 插件形式安装，普通用户**不需要安装 Node.js、Flutter 或数据库**。
 
 1. 安装 Harness Desktop（兼容 `>=0.2.3-alpha.3 <0.3.0`）。
 2. 从 GitHub Releases 下载 `datamarten-harness-desktop-*.tgz` 插件包。
@@ -108,6 +116,8 @@ DataMarten 把网页采集、Web API、数据表、变量、脚本、MCP 和自�
 退出程序后整体复制 `~/.datamarten` 即可备份或迁移。
 
 ## 开发者：源码运行与打包
+
+DataMarten 的内核可以脱离 Harness 调试运行；以下内容面向开发者和插件打包维护者。
 
 <details>
 <summary>展开查看源码构建、独立版运行和插件打包</summary>
@@ -185,7 +195,7 @@ node tooling/check-deps.mjs
 └─ docs/           # 架构、计划和 ADR
 ```
 
-架构采用 **kernel-first**：工作流内核不依赖 DeepSeek Harness，Harness 只是第一个 AgentRuntime 适配器，其他框架可通过 MCP 接入。详见 [docs/architecture.md](docs/architecture.md)、[packages/README.md](packages/README.md) 和 [docs/adr/](docs/adr/)。
+DataMarten 以 DeepSeek Harness 插件为主要使用形态；内部采用 **kernel-first** 设计，工作流内核保持独立，Harness 作为 AgentRuntime 宿主，其他框架也可通过 MCP 接入。详见 [docs/architecture.md](docs/architecture.md)、[packages/README.md](packages/README.md) 和 [docs/adr/](docs/adr/)。
 
 ## 许可证
 
