@@ -60,4 +60,3 @@ When a `WorkflowService` is supplied, the following routes are mounted:
 Errors are structured: `revision-conflict`, `edit-rejected` (with issues),
 and service codes such as `task-not-found` / `workflow-not-found`.
 
-See `docs/plan.md` at the repository root.

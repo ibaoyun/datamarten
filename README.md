@@ -166,11 +166,10 @@ pnpm run package:datamarten-bundle
 ├─ packages/       # 工作流内核、执行器、数据表、AI 编排、MCP 与 Harness 适配
 ├─ flutter/        # DataMarten UI 界面（Flutter Web 实现）
 ├─ scripts/        # 打包、发布检查和数据迁移脚本
-├─ tooling/        # 依赖边界与构建辅助
-└─ docs/           # 架构、计划和 ADR
+└─ tooling/        # 依赖边界与构建辅助
 ```
 
-DataMarten 以 DeepSeek Harness 插件为主要使用形态；内部采用 **kernel-first** 设计，工作流内核保持独立，Harness 作为 AgentRuntime 宿主，其他框架也可通过 MCP 接入。详见 [docs/architecture.md](docs/architecture.md)、[packages/README.md](packages/README.md) 和 [docs/adr/](docs/adr/)。
+DataMarten 以 DeepSeek Harness 插件为主要使用形态；内部采用 **kernel-first** 设计，工作流内核保持独立，Harness 作为 AgentRuntime 宿主，其他框架也可通过 MCP 接入。源码包职责见 [packages/README.md](packages/README.md)。
 
 ## 许可证
 

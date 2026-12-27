@@ -146,4 +146,4 @@ import { taskSchema, type Task } from '@datamarten/core'
 const task: Task = taskSchema.parse(json)
 ```
 
-See `docs/plan.md` at the repository root.
+

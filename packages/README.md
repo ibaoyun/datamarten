@@ -28,6 +28,6 @@ Apps / UI：
 |---|---|
 | `apps/datamarten` | 独立运行时入口（`@datamarten/runtime`） |
 | `apps/harness-host` | Harness Host 插件入口（`@datamarten/harness-host`） |
-| `flutter/` | 独立 Flutter Web 编辑器工程 |
+| `flutter/` | DataMarten UI 界面（Flutter Web 实现） |
 
-依赖边界通过 `node tooling/check-deps.mjs` 检查；只有 `adapter-harness`、`skills`、`harness-client`、`harness-host` 可以依赖或导入 `@deepseek-ai/*`。更多架构说明见仓库根目录 [README.md](../README.md) 与 [docs/architecture.md](../docs/architecture.md)。
+依赖边界通过 `node tooling/check-deps.mjs` 检查；只有 `adapter-harness`、`skills`、`harness-client`、`harness-host` 可以依赖或导入 `@deepseek-ai/*`。更多说明见仓库根目录 [README.md](../README.md)。
