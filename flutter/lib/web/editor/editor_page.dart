@@ -2446,13 +2446,19 @@ class _EditorPageState extends State<EditorPage> {
     });
   }
 
-  Future<({String name, String? partitionId, String? updateTaskId})?>
+  Future<({
+    String name,
+    String? partitionId,
+    String? updateTaskId,
+    bool overwriteResources,
+  })?>
   _confirmImport(
     ImportPreviewModel preview, {
     int tableCount = 0,
     bool databaseAttached = false,
     int webApiMethods = 0,
     int mcpServers = 0,
+    int componentCount = 0,
     List<TaskSummary> duplicateTasks = const <TaskSummary>[],
   }) async {
     final sourceName = preview.taskName;
@@ -2464,6 +2470,12 @@ class _EditorPageState extends State<EditorPage> {
     final nameController = TextEditingController(text: '$sourceName 导入');
     String partitionId = 'default';
     String? updateTaskId;
+    var overwriteResources = false;
+    final resourceLabels = <String>[
+      if (webApiMethods > 0) '$webApiMethods 个 WebAPI 方法',
+      if (mcpServers > 0) '$mcpServers 个 MCP 服务',
+      if (componentCount > 0) '$componentCount 个组件',
+    ];
     final partitions = _partitions.isEmpty
         ? const <PartitionSummary>[
             PartitionSummary(id: 'default', name: '默认分区'),
@@ -2471,7 +2483,12 @@ class _EditorPageState extends State<EditorPage> {
         : _partitions;
     final result =
         await showDialog<
-          ({String name, String? partitionId, String? updateTaskId})
+          ({
+            String name,
+            String? partitionId,
+            String? updateTaskId,
+            bool overwriteResources,
+          })
         >(
           context: context,
           builder: (context) => StatefulBuilder(
@@ -2479,7 +2496,8 @@ class _EditorPageState extends State<EditorPage> {
               title: const Text('导入任务'),
               content: SizedBox(
                 width: 460,
-                child: Column(
+                child: SingleChildScrollView(
+                  child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -2505,17 +2523,52 @@ class _EditorPageState extends State<EditorPage> {
                         ),
                       ),
                     ],
-                    if (webApiMethods > 0 || mcpServers > 0) ...[
+                    if (resourceLabels.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Text(
-                        '将合并任务引用的全局配置：'
-                        '${webApiMethods > 0 ? '$webApiMethods 个 WebAPI 方法' : ''}'
-                        '${webApiMethods > 0 && mcpServers > 0 ? '、' : ''}'
-                        '${mcpServers > 0 ? '$mcpServers 个 MCP 服务' : ''}。'
-                        '同 ID 但内容不同时会创建副本并重写节点引用。',
+                        '包含 ${resourceLabels.join('、')}。',
                         style: const TextStyle(
                           fontSize: 10,
                           color: Color(0xFFE3B341),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'API / MCP / 组件导入方式',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      RadioListTile<bool>(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: false,
+                        groupValue: overwriteResources,
+                        onChanged: (value) => setImportState(
+                          () => overwriteResources = value ?? false,
+                        ),
+                        title: const Text(
+                          '保留本机同名配置',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        subtitle: const Text(
+                          '只导入本机不存在的配置；同 ID 冲突时保留本机，组件会另存副本并更新节点引用。',
+                          style: TextStyle(fontSize: 10),
+                        ),
+                      ),
+                      RadioListTile<bool>(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: true,
+                        groupValue: overwriteResources,
+                        onChanged: (value) => setImportState(
+                          () => overwriteResources = value ?? true,
+                        ),
+                        title: const Text(
+                          '覆盖本机同名配置',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        subtitle: const Text(
+                          '使用导出包中的 WebAPI、MCP 和组件覆盖本机同 ID 配置。',
+                          style: TextStyle(fontSize: 10),
                         ),
                       ),
                     ],
@@ -2711,6 +2764,7 @@ class _EditorPageState extends State<EditorPage> {
                         ),
                       ),
                   ],
+                  ),
                 ),
               ),
               actions: [
@@ -2725,6 +2779,7 @@ class _EditorPageState extends State<EditorPage> {
                         : nameController.text.trim(),
                     partitionId: partitionId,
                     updateTaskId: updateTaskId,
+                    overwriteResources: overwriteResources,
                   )),
                   child: Text(
                     updateTaskId != null
@@ -2742,17 +2797,29 @@ class _EditorPageState extends State<EditorPage> {
     return result;
   }
 
-  Future<({String name, String? partitionId, bool includeTableData})?>
+  Future<({
+    String name,
+    String? partitionId,
+    bool includeTableData,
+    bool overwriteResources,
+  })?>
   _confirmSyncImport(
     ImportPreviewModel preview, {
     TaskSummary? existing,
     int tableCount = 0,
     int webApiMethods = 0,
     int mcpServers = 0,
+    int componentCount = 0,
   }) async {
     final nameController = TextEditingController(text: preview.taskName);
     String partitionId = existing?.partitionId ?? 'default';
     var includeTableData = existing == null;
+    var overwriteResources = false;
+    final resourceLabels = <String>[
+      if (webApiMethods > 0) '$webApiMethods 个 WebAPI 方法',
+      if (mcpServers > 0) '$mcpServers 个 MCP 服务',
+      if (componentCount > 0) '$componentCount 个组件',
+    ];
     final partitions = _partitions.isEmpty
         ? const <PartitionSummary>[
             PartitionSummary(id: 'default', name: '默认分区'),
@@ -2760,7 +2827,12 @@ class _EditorPageState extends State<EditorPage> {
         : _partitions;
     final result =
         await showDialog<
-          ({String name, String? partitionId, bool includeTableData})
+          ({
+            String name,
+            String? partitionId,
+            bool includeTableData,
+            bool overwriteResources,
+          })
         >(
           context: context,
           builder: (context) => StatefulBuilder(
@@ -2792,20 +2864,17 @@ class _EditorPageState extends State<EditorPage> {
                         child: Text(
                           existing == null
                               ? '本机没有同 ID 任务，将使用导出包中的稳定 ID 创建任务。'
-                              : '将覆盖本机任务「${existing.name}」的任务配置、流程、输入参数、浏览器设置，'
-                                    '以及同 ID 的 WebAPI/MCP 配置。',
+                              : '将覆盖本机任务「${existing.name}」的任务配置、流程、输入参数、浏览器设置。',
                           style: const TextStyle(
                             fontSize: 10,
                             color: Color(0xFFE3B341),
                           ),
                         ),
                       ),
-                      if (webApiMethods > 0 || mcpServers > 0) ...[
+                      if (resourceLabels.isNotEmpty) ...[
                         const SizedBox(height: 6),
                         Text(
-                          '包含 ${webApiMethods > 0 ? '$webApiMethods 个 WebAPI 方法' : ''}'
-                          '${webApiMethods > 0 && mcpServers > 0 ? '、' : ''}'
-                          '${mcpServers > 0 ? '$mcpServers 个 MCP 服务' : ''}。',
+                          '包含 ${resourceLabels.join('、')}。',
                           style: const TextStyle(
                             fontSize: 10,
                             color: Colors.white54,
@@ -2878,6 +2947,47 @@ class _EditorPageState extends State<EditorPage> {
                           ),
                         ),
                       ],
+                      if (resourceLabels.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        const Text(
+                          'API / MCP / 组件导入方式',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        RadioListTile<bool>(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          value: false,
+                          groupValue: overwriteResources,
+                          onChanged: (value) => setSyncState(
+                            () => overwriteResources = value ?? false,
+                          ),
+                          title: const Text(
+                            '保留本机同名配置',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          subtitle: const Text(
+                            '只导入本机不存在的配置；同 ID 冲突时保留本机，组件会另存副本并更新节点引用。',
+                            style: TextStyle(fontSize: 10),
+                          ),
+                        ),
+                        RadioListTile<bool>(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          value: true,
+                          groupValue: overwriteResources,
+                          onChanged: (value) => setSyncState(
+                            () => overwriteResources = value ?? true,
+                          ),
+                          title: const Text(
+                            '覆盖本机同名配置',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          subtitle: const Text(
+                            '使用导出包中的 WebAPI、MCP 和组件覆盖本机同 ID 配置。',
+                            style: TextStyle(fontSize: 10),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -2894,6 +3004,7 @@ class _EditorPageState extends State<EditorPage> {
                         : nameController.text.trim(),
                     partitionId: partitionId,
                     includeTableData: includeTableData,
+                    overwriteResources: overwriteResources,
                   )),
                   icon: const Icon(Icons.sync, size: 16),
                   label: const Text('同步'),
@@ -2980,6 +3091,11 @@ class _EditorPageState extends State<EditorPage> {
       final items = value[list];
       return items is List ? items.length : 0;
     }
+    int resourceComponentCount() {
+      if (resources is! Map) return 0;
+      final items = resources['components'];
+      return items is List ? items.length : 0;
+    }
 
     final options = await _confirmImport(
       preview,
@@ -2987,6 +3103,7 @@ class _EditorPageState extends State<EditorPage> {
       databaseAttached: databaseBytes != null,
       webApiMethods: resourceCount('webApis', 'methods'),
       mcpServers: resourceCount('mcp', 'servers'),
+      componentCount: resourceComponentCount(),
       duplicateTasks: const [],
     );
     if (options == null || !mounted) return;
@@ -3018,11 +3135,13 @@ class _EditorPageState extends State<EditorPage> {
               document,
               name: options.name,
               partitionId: options.partitionId,
+              resourceMode: options.overwriteResources ? 'sync' : 'merge',
             )
           : await api.replaceTaskFromImport(
               updateTarget.id,
               document,
               name: updateTarget.name,
+              resourceMode: options.overwriteResources ? 'sync' : 'merge',
             );
       if (databaseBytes != null && tables.isNotEmpty && !cancelRequested) {
         progress.value = _ImportProgressState(
@@ -3163,6 +3282,11 @@ class _EditorPageState extends State<EditorPage> {
       final items = value[list];
       return items is List ? items.length : 0;
     }
+    int resourceComponentCount() {
+      if (resources is! Map) return 0;
+      final items = resources['components'];
+      return items is List ? items.length : 0;
+    }
 
     final taskData = document['task'];
     final packageTaskId = taskData is Map ? taskData['id']?.toString() : null;
@@ -3175,6 +3299,7 @@ class _EditorPageState extends State<EditorPage> {
       tableCount: tables.length,
       webApiMethods: resourceCount('webApis', 'methods'),
       mcpServers: resourceCount('mcp', 'servers'),
+      componentCount: resourceComponentCount(),
     );
     if (options == null || !mounted) return;
     final progress = ValueNotifier<_ImportProgressState>(
@@ -3196,13 +3321,13 @@ class _EditorPageState extends State<EditorPage> {
               id: packageTaskId,
               name: options.name,
               partitionId: options.partitionId,
-              resourceMode: 'sync',
+              resourceMode: options.overwriteResources ? 'sync' : 'merge',
             )
           : await api.replaceTaskFromImport(
               existing.id,
               document,
               name: options.name,
-              resourceMode: 'sync',
+              resourceMode: options.overwriteResources ? 'sync' : 'merge',
             );
       if (tables.isNotEmpty) {
         progress.value = _ImportProgressState(

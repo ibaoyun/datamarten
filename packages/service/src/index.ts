@@ -80,6 +80,7 @@ import {
 import {
   collectTaskExportResources,
   importTaskExportResources,
+  type TaskComponentService,
   type TaskExportResources,
 } from './resource_bundle.ts'
 import { apiMethodSyncCommands } from './api_method_sync.ts'
@@ -492,6 +493,8 @@ export interface WorkflowServiceOptions {
   webApis?: WebApiService
   /** Global MCP definitions used when exporting/importing tasks. */
   mcp?: McpService
+  /** Custom component definitions used when exporting/importing tasks. */
+  components?: TaskComponentService
   /** Reset one counter node's runtime state inside a run (editor debug aid). */
   resetCounter?: (taskId: string, runId: string, nodeId: string) => boolean
   /** Defaults to random UUIDs. */
@@ -597,6 +600,7 @@ export class WorkflowService {
   private readonly taskMemories: TaskMemoryStore | undefined
   private readonly webApis: WebApiService | undefined
   private readonly mcp: McpService | undefined
+  private readonly components: TaskComponentService | undefined
   private readonly resetCounter:
     | ((taskId: string, runId: string, nodeId: string) => boolean)
     | undefined
@@ -629,6 +633,7 @@ export class WorkflowService {
     this.taskMemories = options.taskMemories
     this.webApis = options.webApis
     this.mcp = options.mcp
+    this.components = options.components
     this.resetCounter = options.resetCounter
     this.nodeUpgrades = options.nodeUpgrades
     this.pwProfilesDir =
@@ -899,6 +904,7 @@ export class WorkflowService {
       record.task,
       this.webApis,
       this.mcp,
+      this.components,
     )
     return {
       format: 'datamarten-task',
@@ -1088,6 +1094,7 @@ export class WorkflowService {
           document.resources,
           this.webApis,
           this.mcp,
+          this.components,
           this.idFactory,
           { mode: input.resourceMode ?? 'merge' },
         )
@@ -1298,6 +1305,7 @@ export class WorkflowService {
             resolved.document.resources,
             this.webApis,
             this.mcp,
+            this.components,
             this.idFactory,
             { mode: input.resourceMode ?? 'merge' },
           )

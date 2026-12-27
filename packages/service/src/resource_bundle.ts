@@ -5,6 +5,9 @@ import {
   webApiProviderSchema,
   type McpServer,
   type McpTool,
+  type NodeExample,
+  type NodeSideEffect,
+  type ParamTreeSpec,
   type Task,
   type WebApiMethod,
   type WebApiProvider,
@@ -12,6 +15,45 @@ import {
 } from '@datamarten/core'
 import type { McpService } from './mcp_service.ts'
 import type { WebApiService } from './webapi_service.ts'
+
+/** Portable custom-component definition referenced by a task. */
+export interface ComponentResource {
+  id: string
+  title: string
+  description: string
+  version: number
+  migrations: Array<{
+    from: number
+    to: number
+    description?: string
+    renameInputs?: Record<string, string>
+    removeInputs?: string[]
+    renameOutputs?: Record<string, string>
+  }>
+  tags: string[]
+  input: ParamTreeSpec
+  output: ParamTreeSpec
+  whenToUse?: string
+  whenNotToUse?: string
+  examples: NodeExample[]
+  sideEffects: NodeSideEffect[]
+  idempotent: boolean
+  retryable: boolean
+  timeoutMs: number
+  memoryMb: number
+  script: string
+}
+
+/** Minimal component service surface needed for task export/import. */
+export interface TaskComponentService {
+  list(): Promise<Array<{ id: string }>>
+  get(id: string): Promise<ComponentResource | undefined>
+  create(input: ComponentResource): Promise<unknown>
+  update(
+    id: string,
+    patch: Omit<Partial<ComponentResource>, 'id'>,
+  ): Promise<unknown>
+}
 
 /** Global resources referenced by a task document. */
 export interface TaskExportResources {
@@ -23,11 +65,13 @@ export interface TaskExportResources {
     servers: McpServer[]
     tools: McpTool[]
   }
+  components?: ComponentResource[]
 }
 
 export interface ImportedResourceResult {
   webApiMethods: number
   mcpServers: number
+  components: number
   warnings: string[]
 }
 
@@ -46,9 +90,11 @@ export async function collectTaskExportResources(
   task: Task,
   webApis: WebApiService | undefined,
   mcp: McpService | undefined,
+  components?: TaskComponentService,
 ): Promise<TaskExportResources | undefined> {
   const methodIds = new Set<string>()
   const serverIds = new Set<string>()
+  const componentIds = new Set<string>()
   for (const workflow of task.workflows) {
     for (const node of Object.values(workflow.nodes)) {
       if (node.typeKey === 'api.method') {
@@ -58,6 +104,10 @@ export async function collectTaskExportResources(
       if (node.typeKey === 'mcp.call') {
         const serverId = nodeParamValue(node, 'server')
         if (serverId !== undefined && serverId.length > 0) serverIds.add(serverId)
+      }
+      if (node.typeKey.startsWith('component.')) {
+        const componentId = node.typeKey.slice('component.'.length)
+        if (componentId.length > 0) componentIds.add(componentId)
       }
     }
   }
@@ -93,9 +143,45 @@ export async function collectTaskExportResources(
       }
     }
   }
-  return resources.webApis !== undefined || resources.mcp !== undefined
+  if (componentIds.size > 0 && components != null) {
+    const exported: ComponentResource[] = []
+    for (const componentId of [...componentIds].sort()) {
+      const detail = await components.get(componentId)
+      if (detail !== undefined) exported.push(toComponentResource(detail))
+    }
+    if (exported.length > 0) resources.components = exported
+  }
+  return resources.webApis !== undefined ||
+    resources.mcp !== undefined ||
+    resources.components !== undefined
     ? resources
     : undefined
+}
+
+function toComponentResource(detail: ComponentResource): ComponentResource {
+  return {
+    id: detail.id,
+    title: detail.title,
+    description: detail.description,
+    version: detail.version,
+    migrations: structuredClone(detail.migrations ?? []),
+    tags: [...(detail.tags ?? [])],
+    input: structuredClone(detail.input),
+    output: structuredClone(detail.output),
+    ...(detail.whenToUse !== undefined
+      ? { whenToUse: detail.whenToUse }
+      : {}),
+    ...(detail.whenNotToUse !== undefined
+      ? { whenNotToUse: detail.whenNotToUse }
+      : {}),
+    examples: structuredClone(detail.examples ?? []),
+    sideEffects: [...(detail.sideEffects ?? [])],
+    idempotent: detail.idempotent ?? false,
+    retryable: detail.retryable ?? false,
+    timeoutMs: detail.timeoutMs ?? 30000,
+    memoryMb: detail.memoryMb ?? 128,
+    script: detail.script,
+  }
 }
 
 /** Validate and import referenced resources, remapping ids in the task. */
@@ -104,6 +190,7 @@ export async function importTaskExportResources(
   raw: unknown,
   webApis: WebApiService | undefined,
   mcp: McpService | undefined,
+  components: TaskComponentService | undefined,
   idFactory: () => string,
   options: { mode?: ResourceImportMode } = {},
 ): Promise<ImportedResourceResult> {
@@ -112,6 +199,7 @@ export async function importTaskExportResources(
   const warnings: string[] = []
   let importedMethods = 0
   let importedServers = 0
+  let importedComponents = 0
 
   if (
     resources.webApis != null &&
@@ -145,7 +233,27 @@ export async function importTaskExportResources(
     )
   }
 
-  return { webApiMethods: importedMethods, mcpServers: importedServers, warnings }
+  if (resources.components != null && resources.components.length > 0) {
+    if (components == null) {
+      throw new Error(
+        'component management is not available in this environment',
+      )
+    }
+    importedComponents = await importComponents(
+      task,
+      resources.components,
+      components,
+      warnings,
+      mode,
+    )
+  }
+
+  return {
+    webApiMethods: importedMethods,
+    mcpServers: importedServers,
+    components: importedComponents,
+    warnings,
+  }
 }
 
 function parseResources(raw: unknown): TaskExportResources {
@@ -156,6 +264,7 @@ function parseResources(raw: unknown): TaskExportResources {
   const value = raw as {
     webApis?: { providers?: unknown; methods?: unknown }
     mcp?: { servers?: unknown; tools?: unknown }
+    components?: unknown
   }
   const providers = webApiProviderSchema.array().safeParse(
     value.webApis?.providers ?? [],
@@ -179,6 +288,27 @@ function parseResources(raw: unknown): TaskExportResources {
   if (!tools.success) {
     throw new Error(`invalid exported MCP tools: ${tools.error.message}`)
   }
+  const rawComponents = value.components ?? []
+  if (!Array.isArray(rawComponents)) {
+    throw new Error('invalid exported components: expected an array')
+  }
+  const components = rawComponents.map((item, index) => {
+    if (item == null || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`invalid exported component at index ${index}`)
+    }
+    const record = item as Record<string, unknown>
+    const id = record['id']
+    const script = record['script']
+    if (typeof id !== 'string' || id.length === 0) {
+      throw new Error(`invalid exported component at index ${index}: missing id`)
+    }
+    if (typeof script !== 'string' || script.trim().length === 0) {
+      throw new Error(
+        `invalid exported component "${id}": missing script`,
+      )
+    }
+    return structuredClone({ ...record, id, script }) as unknown as ComponentResource
+  })
   return {
     ...(providers.data.length > 0 || methods.data.length > 0
       ? {
@@ -193,6 +323,7 @@ function parseResources(raw: unknown): TaskExportResources {
           mcp: { servers: servers.data, tools: tools.data },
         }
       : {}),
+    ...(components.length > 0 ? { components } : {}),
   }
 }
 
@@ -399,6 +530,93 @@ function uniqueId(existing: Set<string>, idFactory: () => string): string {
     }
   }
   throw new Error('could not allocate a unique resource id')
+}
+
+async function importComponents(
+  task: Task,
+  resources: ComponentResource[],
+  service: TaskComponentService,
+  warnings: string[],
+  mode: ResourceImportMode,
+): Promise<number> {
+  const existingComponents = new Map(
+    (await service.list()).map((component) => [component.id, component]),
+  )
+  const ids = new Set(existingComponents.keys())
+  let imported = 0
+
+  for (const component of resources) {
+    const existing = existingComponents.get(component.id)
+    if (existing == null) {
+      await service.create(component)
+      existingComponents.set(component.id, { id: component.id })
+      ids.add(component.id)
+      imported += 1
+      continue
+    }
+    const existingDetail = await service.get(component.id)
+    if (
+      existingDetail !== undefined &&
+      sameComponent(existingDetail, component)
+    ) {
+      continue
+    }
+    if (mode === 'sync') {
+      const { id: _id, ...patch } = component
+      void _id
+      await service.update(component.id, patch)
+      imported += 1
+      continue
+    }
+    let nextId = `${component.id}_imported`
+    let suffix = 2
+    while (ids.has(nextId)) {
+      nextId = `${component.id}_imported_${suffix}`
+      suffix += 1
+    }
+    const copied: ComponentResource = { ...structuredClone(component), id: nextId }
+    await service.create(copied)
+    warnings.push(
+      `component "${component.id}" already exists; imported as "${nextId}"`,
+    )
+    existingComponents.set(nextId, { id: nextId })
+    ids.add(nextId)
+    for (const workflow of task.workflows) {
+      for (const node of Object.values(workflow.nodes)) {
+        if (node.typeKey === `component.${component.id}`) {
+          node.typeKey = `component.${nextId}`
+        }
+      }
+    }
+    imported += 1
+  }
+  return imported
+}
+
+function sameComponent(
+  left: ComponentResource,
+  right: ComponentResource,
+): boolean {
+  const signature = (component: ComponentResource) =>
+    JSON.stringify({
+      title: component.title,
+      description: component.description,
+      version: component.version,
+      migrations: component.migrations ?? [],
+      tags: component.tags ?? [],
+      input: component.input,
+      output: component.output,
+      whenToUse: component.whenToUse,
+      whenNotToUse: component.whenNotToUse,
+      examples: component.examples ?? [],
+      sideEffects: component.sideEffects ?? [],
+      idempotent: component.idempotent,
+      retryable: component.retryable,
+      timeoutMs: component.timeoutMs,
+      memoryMb: component.memoryMb,
+      script: component.script,
+    })
+  return signature(left) === signature(right)
 }
 
 function stableMap(value: Record<string, string> | undefined): string {

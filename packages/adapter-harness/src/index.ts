@@ -737,6 +737,7 @@ async function createHostRuntime(
     taskMemories: taskMemoryStore,
     webApis: webApiService,
     mcp: mcpService,
+    components: componentManager,
     resetCounter: resetFlowCounter,
     nodeUpgrades,
     pwProfilesDir,
