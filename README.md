@@ -149,7 +149,7 @@ DataMarten 以 Harness Desktop 插件形式安装，普通用户**不需要安�
 .
 ├─ apps/           # 独立运行时与 Harness Host 入口
 ├─ packages/       # 工作流内核、执行器、数据表、AI 编排、MCP 与 Harness 适配
-├─ flutter/        # Flutter Web 编辑器
+├─ flutter/        # DataMarten UI 界面（Flutter Web 实现）
 ├─ scripts/        # 打包、发布检查和数据迁移脚本
 ├─ tooling/        # 依赖边界与构建辅助
 └─ docs/           # 架构、计划和 ADR
