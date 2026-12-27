@@ -2742,7 +2742,7 @@ class _EditorPageState extends State<EditorPage> {
     return result;
   }
 
-  Future<({String name, String? partitionId, bool overwriteTables})?>
+  Future<({String name, String? partitionId, bool includeTableData})?>
   _confirmSyncImport(
     ImportPreviewModel preview, {
     TaskSummary? existing,
@@ -2752,7 +2752,7 @@ class _EditorPageState extends State<EditorPage> {
   }) async {
     final nameController = TextEditingController(text: preview.taskName);
     String partitionId = existing?.partitionId ?? 'default';
-    var overwriteTables = existing == null;
+    var includeTableData = existing == null;
     final partitions = _partitions.isEmpty
         ? const <PartitionSummary>[
             PartitionSummary(id: 'default', name: '默认分区'),
@@ -2760,7 +2760,7 @@ class _EditorPageState extends State<EditorPage> {
         : _partitions;
     final result =
         await showDialog<
-          ({String name, String? partitionId, bool overwriteTables})
+          ({String name, String? partitionId, bool includeTableData})
         >(
           context: context,
           builder: (context) => StatefulBuilder(
@@ -2838,20 +2838,42 @@ class _EditorPageState extends State<EditorPage> {
                         ),
                       ],
                       if (tableCount > 0) ...[
-                        const SizedBox(height: 8),
-                        SwitchListTile(
+                        const SizedBox(height: 10),
+                        const Text(
+                          '数据表导入方式',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        RadioListTile<bool>(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
-                          value: overwriteTables,
-                          onChanged: (value) =>
-                              setSyncState(() => overwriteTables = value),
+                          value: false,
+                          groupValue: includeTableData,
+                          onChanged: (value) => setSyncState(
+                            () => includeTableData = value ?? false,
+                          ),
                           title: const Text(
-                            '覆盖数据表记录',
+                            '仅导入数据表结构',
                             style: TextStyle(fontSize: 12),
                           ),
                           subtitle: const Text(
-                            '关闭：只同步表结构并保留本机已有记录；'
-                            '开启：替换记录并删除本机多余的数据表。',
+                            '只同步表结构，保留本机已有记录，不导入导出包中的数据行。',
+                            style: TextStyle(fontSize: 10),
+                          ),
+                        ),
+                        RadioListTile<bool>(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          value: true,
+                          groupValue: includeTableData,
+                          onChanged: (value) => setSyncState(
+                            () => includeTableData = value ?? true,
+                          ),
+                          title: const Text(
+                            '导入数据表结构和数据',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          subtitle: const Text(
+                            '使用导出包中的记录覆盖本机同表数据，并删除本机多余的数据表。',
                             style: TextStyle(fontSize: 10),
                           ),
                         ),
@@ -2871,7 +2893,7 @@ class _EditorPageState extends State<EditorPage> {
                         ? preview.taskName
                         : nameController.text.trim(),
                     partitionId: partitionId,
-                    overwriteTables: overwriteTables,
+                    includeTableData: includeTableData,
                   )),
                   icon: const Icon(Icons.sync, size: 16),
                   label: const Text('同步'),
@@ -3184,14 +3206,16 @@ class _EditorPageState extends State<EditorPage> {
             );
       if (tables.isNotEmpty) {
         progress.value = _ImportProgressState(
-          stage: options.overwriteTables ? '正在覆盖数据表记录…' : '正在同步数据表结构…',
+          stage: options.includeTableData
+              ? '正在导入数据表结构和数据…'
+              : '正在仅导入数据表结构…',
           completed: 0,
           total: tables.length,
         );
         await api.syncTaskTables(
           imported.id,
           tables,
-          overwriteRecords: options.overwriteTables,
+          overwriteRecords: options.includeTableData,
         );
       }
       progress.value = const _ImportProgressState(stage: '正在刷新任务列表…');
