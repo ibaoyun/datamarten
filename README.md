@@ -88,7 +88,22 @@ DataMarten 使用 MIT License 开源，完整源代码公开，包括工作流�
 
 **MCP 连接**
 
-> 接入这个 MCP 服务：`<MCP 服务地址>`，请求头使用 `Authorization: Bearer <token>`，创建 MCP 服务配置并刷新它的工具列表。
+把 MCP 提供方给出的配置 JSON 发给 AI，让它直接创建 MCP 服务：
+
+> 根据下面的 MCP 配置帮我建立 MCP 服务：
+>
+> ```json
+> {
+>   "mcpServers": {
+>     "my-mcp": {
+>       "url": "https://example.com/mcp/<id>",
+>       "headers": {
+>         "Authorization": "Bearer <token>"
+>       }
+>     }
+>   }
+> }
+> ```
 
 **自定义组件**
 
