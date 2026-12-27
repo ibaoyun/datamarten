@@ -29,6 +29,7 @@ import {
   containsEmbeddedParamReference,
   createNodeInstance,
   isEmbeddedParamReference,
+  formatNodeParamResolutionError,
   upgradeWorkflowNodes,
   type NodeUpgradeIssue,
   isValidTaskId,
@@ -4285,7 +4286,7 @@ export class WorkflowService {
         })
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      const message = formatNodeParamResolutionError(error, node)
       const state = active.failNode(nodeId, message, names)
       if (createdContext) {
         active.setRunStatus(

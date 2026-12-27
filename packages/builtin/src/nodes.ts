@@ -3220,7 +3220,7 @@ const RAW_BUILTIN_NODE_TYPES: NodeType[] = [
           title: '结构化输出结构',
           editor: 'json',
           description:
-            '可选。填写 JSON Schema 后，模型只返回符合该结构的 JSON，结果写入 structured 输出。',
+            '可选。必须是 JSON 对象（不要填写 JSON 字符串或带引号的文本）；填写 JSON Schema 后，模型只返回符合该结构的 JSON，结果写入 structured 输出。',
         },
         {
           name: 'timeoutMs',

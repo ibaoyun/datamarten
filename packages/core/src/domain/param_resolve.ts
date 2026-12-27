@@ -22,6 +22,9 @@ export type ParamResolutionErrorCode =
 
 /** Raised when a parameter cannot be resolved. */
 export class ParamResolutionError extends Error {
+  /** Full parameter path assigned while walking a parameter tree. */
+  paramPath?: string
+
   constructor(
     readonly code: ParamResolutionErrorCode,
     readonly param: ParamNode,
@@ -30,6 +33,28 @@ export class ParamResolutionError extends Error {
     super(message)
     this.name = 'ParamResolutionError'
   }
+}
+
+/** Node identity included in a parameter-resolution failure message. */
+export interface ParamErrorNodeContext {
+  id: string
+  name?: string
+  typeKey?: string
+}
+
+/** Format a parameter-resolution error with the owning node identity. */
+export function formatNodeParamResolutionError(
+  error: unknown,
+  node: ParamErrorNodeContext,
+): string {
+  if (!(error instanceof ParamResolutionError)) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  const nodeLabel =
+    node.name !== undefined && node.name.length > 0
+      ? `${node.name} (${node.typeKey ?? 'unknown'}, id=${node.id})`
+      : `${node.typeKey ?? 'unknown'} (id=${node.id})`
+  return `node ${nodeLabel}: ${error.message}`
 }
 
 /** Reserved reference-node id for task-level variables. */
@@ -178,21 +203,47 @@ export function resolveParamTree(
   source: ParamSource,
   options: ParamResolutionOptions = {},
 ): unknown {
-  if (param.valueType === 'object' && param.children.length > 0) {
-    const result: Record<string, unknown> = {}
-    for (const child of param.children) {
-      result[child.name] = resolveParamTree(child, source, options)
+  return resolveParamTreeAt(param, source, options, param.name)
+}
+
+function resolveParamTreeAt(
+  param: ParamNode,
+  source: ParamSource,
+  options: ParamResolutionOptions,
+  path: string,
+): unknown {
+  try {
+    if (param.valueType === 'object' && param.children.length > 0) {
+      const result: Record<string, unknown> = {}
+      for (const child of param.children) {
+        const childPath = path.length > 0 ? `${path}.${child.name}` : child.name
+        result[child.name] = resolveParamTreeAt(
+          child,
+          source,
+          options,
+          childPath,
+        )
+      }
+      return result
     }
-    return result
-  }
 
-  if (param.valueType === 'array' && param.children.length > 0) {
-    return param.children.map((child) =>
-      resolveParamTree(child, source, options),
-    )
-  }
+    if (param.valueType === 'array' && param.children.length > 0) {
+      return param.children.map((child, index) => {
+        const childPath = path.length > 0 ? `${path}[${index}]` : `[${index}]`
+        return resolveParamTreeAt(child, source, options, childPath)
+      })
+    }
 
-  return resolveParamValue(param, source, options).value
+    return resolveParamValue(param, source, options).value
+  } catch (error) {
+    if (error instanceof ParamResolutionError) {
+      if (error.paramPath === undefined) {
+        error.paramPath = path
+        error.message = `${error.message}; parameter path: ${path}`
+      }
+    }
+    throw error
+  }
 }
 
 function resolveRef(
@@ -415,10 +466,24 @@ function typeMismatch(
   expected: ParamValueType,
   actual: unknown,
 ): ParamResolutionError {
+  const details = [
+    `parameter "${param.name}" expects ${expected}, got ${describeActual(actual)}`,
+    describeParamSource(param),
+  ]
+  if (
+    (expected === 'object' || expected === 'array') &&
+    typeof actual === 'string'
+  ) {
+    details.push(
+      actual.trim().startsWith('{') || actual.trim().startsWith('[')
+        ? 'hint: the value is JSON text stored as a string; use an object/array value instead of a quoted JSON string, or check the referenced output type'
+        : 'hint: this parameter requires a structured object/array value, not a text string',
+    )
+  }
   return new ParamResolutionError(
     'type-mismatch',
     param,
-    `parameter "${param.name}" expects ${expected}, got ${describe(actual)}`,
+    details.join('; '),
   )
 }
 
@@ -426,6 +491,52 @@ function describe(value: unknown): string {
   if (value === null) return 'null'
   if (Array.isArray(value)) return 'array'
   return typeof value
+}
+
+function describeActual(value: unknown): string {
+  const kind = describe(value)
+  if (typeof value === 'string') {
+    const preview = value.length > 160 ? `${value.slice(0, 160)}…` : value
+    return `${kind} ${JSON.stringify(preview)}`
+  }
+  if (
+    typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    typeof value === 'bigint'
+  ) {
+    return `${kind} (${String(value)})`
+  }
+  if (Array.isArray(value)) {
+    return `${kind} (length ${value.length})`
+  }
+  if (value !== null && typeof value === 'object') {
+    try {
+      const json = JSON.stringify(value)
+      const preview = json.length > 160 ? `${json.slice(0, 160)}…` : json
+      return `${kind} ${preview}`
+    } catch {
+      return kind
+    }
+  }
+  return kind
+}
+
+function describeParamSource(param: ParamNode): string {
+  if (param.ref != null) return `source: reference "${param.ref}"`
+  if (
+    param.value !== undefined &&
+    param.value !== null &&
+    !(typeof param.value === 'string' && param.value.trim() === '')
+  ) {
+    return 'source: literal value'
+  }
+  if (param.defaultValueRef != null) {
+    return `source: default reference "${param.defaultValueRef}"`
+  }
+  if (param.defaultValue !== undefined && param.defaultValue !== null) {
+    return 'source: default value'
+  }
+  return 'source: unknown'
 }
 
 function assertNever(value: never): never {

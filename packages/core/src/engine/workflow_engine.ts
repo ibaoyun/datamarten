@@ -6,6 +6,7 @@ import type {
 } from '../domain/run.ts'
 import type { Workflow } from '../domain/workflow.ts'
 import {
+  formatNodeParamResolutionError,
   paramResolutionOptionsForNode,
   resolveParamTree,
   runContextParamSource,
@@ -276,8 +277,7 @@ export class WorkflowRunSession {
       } catch (error) {
         if (this.signal.aborted) return this.stop('cancelled')
 
-        const message =
-          error instanceof Error ? error.message : String(error)
+        const message = formatNodeParamResolutionError(error, node)
         this.updateState(nodeId, {
           nodeId,
           status: 'failed',

@@ -214,6 +214,50 @@ describe('parameter resolution', () => {
     ).toBe('type-mismatch')
   })
 
+  it('reports detailed type mismatch context and parameter path', () => {
+    const inputTree: ParamNode = {
+      id: 'input',
+      name: 'input',
+      valueType: 'object',
+      children: [
+        {
+          id: 'outputSchema',
+          name: 'outputSchema',
+          valueType: 'object',
+          value: '{"type":"object"}',
+          children: [],
+        },
+      ],
+    }
+    let caught: unknown
+    try {
+      resolveParamTree(inputTree, source)
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(ParamResolutionError)
+    const message = (caught as Error).message
+    expect(message).toContain('parameter "outputSchema" expects object')
+    expect(message).toContain('got string')
+    expect(message).toContain('{\\"type\\":\\"object\\"}')
+    expect(message).toContain('source: literal value')
+    expect(message).toContain('parameter path: input.outputSchema')
+    expect(message).toContain('JSON text stored as a string')
+
+    let referenceError: unknown
+    try {
+      resolveParamValue(
+        param('schema', 'schema', 'object', { ref: '#open/content' }),
+        source,
+      )
+    } catch (error) {
+      referenceError = error
+    }
+    expect((referenceError as Error).message).toContain(
+      'source: reference "#open/content"',
+    )
+  })
+
   it('rejects missing references and paths', () => {
     expect(
       errorCode(() =>
