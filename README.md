@@ -143,6 +143,26 @@ DataMarten 以 Harness Desktop 插件形式安装，普通用户**不需要安�
 
 退出程序后整体复制 `~/.datamarten` 即可备份或迁移。
 
+## 从源码编译 Harness 插件
+
+环境要求：Node.js 24+、pnpm 11（建议先执行 `corepack enable`）、Flutter 3.38+ / Dart 3.8+。
+
+```bash
+pnpm install
+pnpm run build
+pnpm run flutter:get
+pnpm run flutter:build
+pnpm run datamarten:notices
+pnpm run package:datamarten-bundle
+```
+
+编译产物位于 `dist/`：
+
+- `dist/datamarten-harness-desktop-*.tgz`：可安装的 Harness Desktop 插件包；
+- `dist/datamarten-harness-desktop/`：解压后的插件目录。
+
+将生成的 `.tgz` 在 Harness Desktop 中按上面的安装步骤安装即可。需要带独立安装脚本的目录包时，可额外执行 `pnpm run package:datamarten-desktop`。
+
 ## 项目结构
 
 ```text
