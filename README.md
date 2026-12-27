@@ -138,79 +138,10 @@ DataMarten 以 Harness Desktop 插件形式安装，普通用户**不需要安�
 ├─ tasks/          # 任务、流程、数据表、运行记录、Web API / MCP 配置
 │  └─ <分区名>/    # 命名分区，用于区分不同业务或环境
 ├─ components/     # 自定义组件
-├─ pwprofiles/     # Playwright 浏览器配置/登录态
-└─ llm.json        # 独立版 AI 模型配置（可选）
+└─ pwprofiles/     # Playwright 浏览器配置/登录态
 ```
 
 退出程序后整体复制 `~/.datamarten` 即可备份或迁移。
-
-## 开发者：源码运行与打包
-
-DataMarten 的内核可以脱离 Harness 调试运行；以下内容面向开发者和插件打包维护者。
-
-<details>
-<summary>展开查看源码构建、独立版运行和插件打包</summary>
-
-环境要求：Node.js 24+、pnpm 11（建议 `corepack enable`）、Flutter 3.38+ / Dart 3.8+。
-
-```bash
-pnpm install
-pnpm run build
-pnpm run flutter:get
-pnpm run flutter:build
-```
-
-启动独立版本地 API + Flutter Web 编辑器（不依赖 Harness）：
-
-```bash
-pnpm --filter @datamarten/runtime run shell
-
-# 指定数据目录
-pnpm --filter @datamarten/runtime run shell --root-dir D:/DataMartenData
-
-# 不自动打开浏览器
-pnpm --filter @datamarten/runtime run shell --no-open
-```
-
-独立版 AI 使用 OpenAI 兼容接口，可通过环境变量配置：
-
-```bash
-DATAMARTEN_LLM_BASE_URL=https://your-openai-compatible-endpoint/v1
-DATAMARTEN_LLM_API_KEY=your-api-key
-DATAMARTEN_LLM_MODEL=your-model
-```
-
-也可以在数据目录创建 `llm.json`，字段为 `baseUrl`、`apiKey`、`model`；也兼容 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 等环境变量。
-
-独立运行 MCP 服务：
-
-```bash
-pnpm --filter @datamarten/mcp-server start --data-dir ~/.datamarten/tasks
-```
-
-构建 Harness Desktop 插件包：
-
-```bash
-pnpm run build
-pnpm run flutter:build
-pnpm run datamarten:notices
-pnpm run datamarten:release-check
-pnpm run package:datamarten-desktop
-pnpm run package:datamarten-bundle
-```
-
-产物位于 `dist/`：插件包目录、`datamarten-harness-desktop-*.tgz`、发布清单和第三方许可证清单。
-
-测试与检查：
-
-```bash
-pnpm test
-pnpm run flutter:test
-pnpm run datamarten:perf
-node tooling/check-deps.mjs
-```
-
-</details>
 
 ## 项目结构
 
