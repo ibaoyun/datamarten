@@ -156,12 +156,7 @@ pnpm run datamarten:notices
 pnpm run package:datamarten-bundle
 ```
 
-编译产物位于 `dist/`：
-
-- `dist/datamarten-harness-desktop-*.tgz`：可安装的 Harness Desktop 插件包；
-- `dist/datamarten-harness-desktop/`：解压后的插件目录。
-
-将生成的 `.tgz` 在 Harness Desktop 中按上面的安装步骤安装即可。需要带独立安装脚本的目录包时，可额外执行 `pnpm run package:datamarten-desktop`。
+编译产物为 `dist/datamarten-harness-desktop-*.tgz`，在 Harness Desktop 中按上面的安装步骤安装即可。
 
 ## 项目结构
 
