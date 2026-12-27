@@ -1,47 +1,116 @@
 # DataMarten
 
-**DataMarten** 是面向异构数据系统的可视化工作流与自动化平台：通过网页采集、Web API、数据表、文件处理、脚本和 AI 编排，把数据采集、转换、存储和导出组织成可复用、可暂停恢复、可迁移的任务。
+**用自然语言编排采集与数据自动化流程。**
 
-## 主要功能
+DataMarten 把网页采集、Web API、数据表、变量、脚本、MCP 和自定义组件统一到可视化流程中，让你直接通过 AI 对话生成、修改和运行流程，而不是从零拖节点、写脚本、拼接口。
 
-- **可视化流程编排**：任务 → 流程 → 节点分层设计，支持节点/流程参数、引用、校验、子流程、自动排版和任务包导入导出。
-- **Playwright 浏览器自动化**：内置 Playwright 能力，支持页面导航、点击、表单填写、键盘鼠标、多标签页、等待与断言、截图/PDF、Cookie/Storage、网络请求、iframe 内容、多选择器和页面脚本执行。
-- **Web API 与数据表**：HTTP 请求、公共请求头/方法管理、Web API 调用；内置数据表定义、写入、查询、读取、清理和字段同步。
-- **数据处理与办公**：对象/数组/JSON/文本/日期/编码处理，脚本执行，终端工具、FFmpeg、Excel、文档转换和 PDF 导出。
-- **流程控制**：条件分支、异常抛出、等待、计数器、子流程运行、运行暂停/继续/停止和节点错误处理。
-- **AI 流程编排**：在任务内用自然语言描述需求，AI 根据能力目录规划、修改并校验流程，支持按轮次撤销和任务级记忆。
-- **集成能力**：本地 HTTP API、MCP（stdio / Streamable HTTP），以及 Harness Desktop 插件适配。
-- **本地存储**：所有数据默认保存在 `~/.datamarten`，整体复制即可备份或迁移。
+**解决的核心问题**：异构数据采集和自动化流程搭建门槛高、节点与参数配置繁琐、浏览器操作依赖脚本、接口和工具接入分散。DataMarten 用 **AI 编排 + 节点化能力 + 统一数据存储** 把这些工作收拢到一个本地工作台里。
 
-## 安装部署
+## 核心能力
 
-### 方式一：安装到 Harness Desktop（推荐）
+### AI 编排流程
 
-适合直接使用界面和 Harness AI 能力的用户。
+这是 DataMarten 的核心特色。直接用自然语言描述目标，AI 会：
 
-- Harness Desktop 要求：`>=0.2.3-alpha.3 <0.3.0`
-- 主要开发和打包平台为 Windows
+- 理解需求并规划流程结构；
+- 查询当前可用的节点能力、Web API、MCP 工具和组件；
+- 自动创建节点、连线、流程/任务参数、变量和数据表；
+- 配置节点参数与引用关系，执行校验后直接落盘；
+- 支持继续对话补充修改、失败修复和按轮次撤销；
+- 记住任务级的用户纠正、偏好和长期规则。
 
-1. 从 GitHub Releases 下载 `datamarten-harness-desktop-*.tgz` 插件包。
-2. 在 Harness Desktop 对话中输入：
+### Playwright 能力节点化
+
+把浏览器自动化封装成可视化节点，不需要手写 Playwright 代码：
+
+- 页面导航、点击、填表、键盘鼠标、等待和断言；
+- 多标签页、iframe 内容提取、多选择器；
+- 截图 / PDF、网络请求拦截、Cookie 与 Storage、登录态复用；
+- 页面脚本执行、无头/显示浏览器切换、浏览器配置与代理。
+
+### 数据表、变量与参数
+
+- 内置数据表：建表/改表、写入、查询、读取、清理、字段同步和导出；
+- 写入时自动识别对象和数组结构；
+- 流程输入/输出参数、任务输入参数、变量和节点引用；
+- 节点输出可在后续节点中直接引用，也支持多流程/子流程传参。
+
+### Web API 与 MCP 连接
+
+- **Web API 管理**：统一维护服务地址、公共请求头、接口方法和参数结构；流程通过 `WebAPI` 节点调用。
+- **MCP 连接**：在 MCP 管理中连接外部 MCP 服务，AI 和流程节点都可以调用其工具；安装到 Harness 后也会自动暴露 DataMarten 自身的 MCP 能力。
+
+### 自定义组件与扩展
+
+- 把重复的数据清洗、转换或业务逻辑封装成自定义组件；
+- 组件以节点形式出现在节点面板中，可被流程和 AI 复用；
+- 结合脚本节点、终端工具、Excel、FFmpeg、文档转换等能力处理特殊场景。
+
+## AI 指令示例
+
+下面这些都可以直接在任务 AI 对话中尝试：
+
+**生成流程节点**
+
+> 打开公告列表页，提取每条公告的标题、链接和发布日期，写入“公告”数据表；然后进入每条公告详情页提取正文，更新到对应记录。
+
+> 在现有流程中加上异常处理：单条采集失败时写入“失败记录”表，然后继续下一条；流程结束时输出成功和失败数量。
+
+**API 接入**
+
+> 在 Web API 管理中新建“公告服务”，地址是 `https://example.com/api`，公共请求头加上 `Authorization: Bearer xxx`；新增接口方法 `getNotices`，然后写一个流程调用它，把返回列表写入“公告”表。
+
+> 把当前任务用到的 Web API 方法整理成流程输入参数，方便切换环境地址和 token。
+
+**MCP 连接**
+
+> 接入这个 MCP 服务：`<服务地址或命令>`，查看它提供的工具，然后使用合适的工具检索“年度报告”，把结果保存到“资料”数据表。
+
+> 通过 MCP 工具查询知识库，把查询结果按标题去重后写入汇总表。
+
+**自定义组件**
+
+> 新建一个组件 `clean_notice`，用于清洗公告标题中的多余空格和 HTML 标签，并在当前流程中使用它。
+
+> 把这个日期解析和格式化逻辑封装成可复用组件，替换当前流程里重复的脚本节点。
+
+## 安装
+
+### 推荐方式：安装到 Harness Desktop（3 步）
+
+适合普通用户，**不需要安装 Node.js、Flutter 或数据库**。
+
+1. 安装 Harness Desktop（兼容 `>=0.2.3-alpha.3 <0.3.0`）。
+2. 从 GitHub Releases 下载 `datamarten-harness-desktop-*.tgz` 插件包。
+3. 在 Harness Desktop 对话中发送：
 
    ```text
    请安装本地插件：<压缩包完整路径>
    ```
 
-   或打开 **Plugins → Add plugin** 选择压缩包或解压后的目录。
-3. 按提示重启 Harness Desktop，侧边栏会出现 **DataMarten**。
-4. 首次打开会自动创建 `~/.datamarten`。
+   或打开 **Plugins → Add plugin** 选择该压缩包；按提示重启 Harness Desktop。
 
-插件包已内置工作流引擎、任务/分区存储、本地 API、AI 编排 skills、Harness 客户端和 Flutter Web 编辑器。浏览器自动化首次运行会使用本机 Chrome/Edge 或自动安装 Chromium；如启动失败可执行：
+重启后，在侧边栏点击 **DataMarten** 即可使用。数据和配置会自动保存到 `~/.datamarten`，无需初始化。
 
-```bash
-pnpm --filter @datamarten/executors exec playwright install chromium
+> 浏览器自动化首次运行会使用本机 Chrome/Edge，或者自动准备 Chromium。
+
+## 数据目录
+
+```text
+~/.datamarten/
+├─ tasks/          # 任务、流程、数据表、运行记录、Web API / MCP 配置
+│  └─ <分区名>/    # 命名分区，用于区分不同业务或环境
+├─ components/     # 自定义组件
+├─ pwprofiles/     # Playwright 浏览器配置/登录态
+└─ llm.json        # 独立版 AI 模型配置（可选）
 ```
 
-### 方式二：从源码运行独立版
+退出程序后整体复制 `~/.datamarten` 即可备份或迁移。
 
-独立版不依赖 Harness，自带本地 API 和 Flutter Web 编辑器。
+## 开发者：源码运行与打包
+
+<details>
+<summary>展开查看源码构建、独立版运行和插件打包</summary>
 
 环境要求：Node.js 24+、pnpm 11（建议 `corepack enable`）、Flutter 3.38+ / Dart 3.8+。
 
@@ -50,22 +119,18 @@ pnpm install
 pnpm run build
 pnpm run flutter:get
 pnpm run flutter:build
-
-# 启动本地 API + 编辑器并打开浏览器
-pnpm --filter @datamarten/runtime run shell
 ```
 
-可选参数：
+启动独立版本地 API + Flutter Web 编辑器（不依赖 Harness）：
 
 ```bash
-# 指定数据根目录
+pnpm --filter @datamarten/runtime run shell
+
+# 指定数据目录
 pnpm --filter @datamarten/runtime run shell --root-dir D:/DataMartenData
 
 # 不自动打开浏览器
 pnpm --filter @datamarten/runtime run shell --no-open
-
-# 只启动本地 API
-pnpm --filter @datamarten/runtime start
 ```
 
 独立版 AI 使用 OpenAI 兼容接口，可通过环境变量配置：
@@ -76,60 +141,15 @@ DATAMARTEN_LLM_API_KEY=your-api-key
 DATAMARTEN_LLM_MODEL=your-model
 ```
 
-也可以在数据目录创建 `llm.json`，字段为 `baseUrl`、`apiKey`、`model`。也兼容 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 等常见环境变量。
+也可以在数据目录创建 `llm.json`，字段为 `baseUrl`、`apiKey`、`model`；也兼容 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 等环境变量。
 
-### 方式三：MCP 接入
-
-DataMarten 通过 MCP 向外部 Agent 暴露任务、流程、能力目录和运行控制能力。
+独立运行 MCP 服务：
 
 ```bash
 pnpm --filter @datamarten/mcp-server start --data-dir ~/.datamarten/tasks
 ```
 
-MCP 客户端配置示例（将路径替换为本机数据目录）：
-
-```json
-{
-  "mcpServers": {
-    "datamarten": {
-      "command": "pnpm",
-      "args": [
-        "--filter", "@datamarten/mcp-server", "start",
-        "--data-dir", "C:/Users/me/.datamarten/tasks"
-      ]
-    }
-  }
-}
-```
-
-安装到 Harness 后，MCP 服务会自动挂载到本地 API 的 `/mcp` 并注册给 Harness。
-
-## 快速上手
-
-1. 创建任务，在流程画布中拖入开始节点和业务节点并连线。
-2. 在节点属性面板配置参数，通过引用或流程参数传递上游结果。
-3. 运行节点、流程或任务，在任务卡片和运行记录中查看状态、输出和错误。
-4. 使用数据表节点保存结果，在数据表管理界面查看记录。
-5. 打开任务内 AI 对话，直接描述采集、转换和入库需求，AI 会修改并校验流程。
-
-## 数据目录
-
-```text
-~/.datamarten/
-├─ tasks/          # 任务、数据表、运行记录、分区、WebAPI/MCP 配置
-│  └─ <分区名>/    # 命名分区
-├─ components/     # 自定义组件脚本
-├─ pwprofiles/     # Playwright 浏览器配置/登录态
-└─ llm.json        # 可选：独立版 AI 模型配置
-```
-
-- 修改数据根目录：`--root-dir <dir>` 或 `DATAMARTEN_ROOT`
-- 只修改任务数据目录：`--data-dir <dir>` 或 `DATAMARTEN_DATA_DIR`
-- 迁移/备份：退出程序后整体复制 `~/.datamarten`
-
-## 打包与开发
-
-维护者构建 Harness Desktop 插件包：
+构建 Harness Desktop 插件包：
 
 ```bash
 pnpm run build
@@ -140,9 +160,9 @@ pnpm run package:datamarten-desktop
 pnpm run package:datamarten-bundle
 ```
 
-产物位于 `dist/`：插件包目录、`datamarten-harness-desktop-*.tgz`、`release-manifest.json` 和第三方许可证清单。
+产物位于 `dist/`：插件包目录、`datamarten-harness-desktop-*.tgz`、发布清单和第三方许可证清单。
 
-开发与验证：
+测试与检查：
 
 ```bash
 pnpm test
@@ -150,6 +170,8 @@ pnpm run flutter:test
 pnpm run datamarten:perf
 node tooling/check-deps.mjs
 ```
+
+</details>
 
 ## 项目结构
 
