@@ -4615,19 +4615,28 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   void _handleCanvasPointerSignal(PointerSignalEvent event) {
+    if (event is PointerScaleEvent) {
+      _zoomCanvasAt(event.localPosition, event.scale);
+      return;
+    }
     if (event is! PointerScrollEvent) return;
     if (HardwareKeyboard.instance.isControlPressed) {
       final factor = event.scrollDelta.dy > 0 ? 0.9 : 1.1;
-      final next = (_scale * factor).clamp(0.3, 2.2);
-      final local = event.localPosition;
-      setState(() {
-        _pan = local - (local - _pan) * (next / _scale);
-        _scale = next;
-      });
+      _zoomCanvasAt(event.localPosition, factor);
       return;
     }
     setState(() {
       _pan -= event.scrollDelta;
+    });
+  }
+
+  void _zoomCanvasAt(Offset local, double factor) {
+    if (!factor.isFinite || factor <= 0) return;
+    final next = (_scale * factor).clamp(0.3, 2.2).toDouble();
+    if (next == _scale) return;
+    setState(() {
+      _pan = local - (local - _pan) * (next / _scale);
+      _scale = next;
     });
   }
 
