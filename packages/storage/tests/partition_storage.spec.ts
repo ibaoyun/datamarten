@@ -14,6 +14,7 @@ import {
   FilePartitionedRunRecordStore,
   FilePartitionedTaskRunStateStore,
   FileTaskDocumentStore,
+  deleteTaskScopedFiles,
   migrateTasksToPartitions,
   moveTaskScopedFiles,
   validatePartitionStorageName,
@@ -117,6 +118,43 @@ describe('partition-aware file storage', () => {
     ).toBe(true)
     expect(await exists(join(target, 'runs', 'run-1.json'))).toBe(true)
     expect(await exists(join(source, 'runs', 'run-2.json'))).toBe(true)
+  })
+
+  it('deletes task-scoped files and runs for one task only', async () => {
+    const dataDir = await tempDir()
+    const taskDir = join(dataDir, '分区A')
+    await mkdir(join(taskDir, 'runs'), { recursive: true })
+    await mkdir(join(taskDir, 'task-run-states'), { recursive: true })
+    await writeFile(join(taskDir, 'task-1.db'), 'db')
+    await writeFile(join(taskDir, 'task-1.db-wal'), 'wal')
+    await writeFile(join(taskDir, 'task-1.db-shm'), 'shm')
+    await writeFile(join(taskDir, 'task-1.memories.json'), '{}')
+    await writeFile(join(taskDir, 'task-2.db'), 'other-db')
+    await writeFile(
+      join(taskDir, 'task-run-states', 'task-1.json'),
+      '{}',
+    )
+    await writeFile(
+      join(taskDir, 'runs', 'run-1.json'),
+      JSON.stringify({ taskId: 'task-1' }),
+    )
+    await writeFile(
+      join(taskDir, 'runs', 'run-2.json'),
+      JSON.stringify({ taskId: 'task-2' }),
+    )
+
+    const deleted = await deleteTaskScopedFiles('task-1', taskDir)
+    expect(deleted).toEqual({ deletedFiles: 5, deletedRuns: 1 })
+    expect(await exists(join(taskDir, 'task-1.db'))).toBe(false)
+    expect(await exists(join(taskDir, 'task-1.db-wal'))).toBe(false)
+    expect(await exists(join(taskDir, 'task-1.db-shm'))).toBe(false)
+    expect(await exists(join(taskDir, 'task-1.memories.json'))).toBe(false)
+    expect(
+      await exists(join(taskDir, 'task-run-states', 'task-1.json')),
+    ).toBe(false)
+    expect(await exists(join(taskDir, 'runs', 'run-1.json'))).toBe(false)
+    expect(await exists(join(taskDir, 'task-2.db'))).toBe(true)
+    expect(await exists(join(taskDir, 'runs', 'run-2.json'))).toBe(true)
   })
 
   it('routes run records and run states into the task partition', async () => {

@@ -97,12 +97,14 @@ import { RunTriggerPolicy, type RunTrigger } from './run_trigger.ts'
 export { normalizeRunTrigger } from './run_trigger.ts'
 export type { RunTrigger } from './run_trigger.ts'
 import {
+  deleteTaskScopedFiles,
   ensurePartitionDirectory,
   moveTaskScopedFiles,
   partitionNameKey,
   removePartitionDirectory,
   renamePartitionDirectory,
   resolvePartitionDirectory,
+  resolveTaskDirectory,
   validatePartitionStorageName,
 } from '@datamarten/storage'
 import type { McpService } from './mcp_service.ts'
@@ -3043,15 +3045,23 @@ export class WorkflowService {
     })
   }
 
-  /** Remove a task document. */
+  /** Remove a task document and its partition-scoped files. */
   async deleteTask(taskId: string): Promise<boolean> {
     this.requireTaskId(taskId)
+    const taskDir =
+      this.dataDir === undefined
+        ? undefined
+        : await resolveTaskDirectory(this.dataDir, taskId)
+    await this.closeTaskTableStores(taskId)
     const deleted = await this.runExclusive(taskId, () =>
       this.store.delete(taskId),
     )
     if (deleted) {
       await this.taskRunStates.delete(taskId).catch(() => false)
       await this.taskMemories?.clear(taskId).catch(() => false)
+      if (this.dataDir !== undefined && taskDir !== undefined) {
+        await deleteTaskScopedFiles(taskId, taskDir)
+      }
       this.events.publish({ type: 'task.deleted', taskId, payload: {} })
     }
     return deleted

@@ -285,6 +285,62 @@ async function writeFileCopy(source: string, target: string): Promise<void> {
   await writeFile(target, await readFile(source))
 }
 
+async function removeFileIfExists(path: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await unlink(path)
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      if (attempt === 4) throw error
+      await new Promise((resolveDelay) =>
+        setTimeout(resolveDelay, 25 * (attempt + 1)),
+      )
+    }
+  }
+  return false
+}
+
+/** Remove task-scoped files (tables, memories, run state, runs) from one task directory. */
+export async function deleteTaskScopedFiles(
+  taskId: string,
+  taskDir: string,
+): Promise<{ deletedFiles: number; deletedRuns: number }> {
+  let deletedFiles = 0
+  for (const suffix of ['.db', '.db-wal', '.db-shm', '.memories.json']) {
+    if (await removeFileIfExists(join(taskDir, `${taskId}${suffix}`))) {
+      deletedFiles += 1
+    }
+  }
+  if (
+    await removeFileIfExists(
+      join(taskDir, 'task-run-states', `${taskId}.json`),
+    )
+  ) {
+    deletedFiles += 1
+  }
+
+  let deletedRuns = 0
+  const runsDir = join(taskDir, 'runs')
+  const entries = await readdir(runsDir).catch(() => [])
+  for (const entry of entries) {
+    if (!entry.endsWith('.json')) continue
+    const runFile = join(runsDir, entry)
+    const info = await stat(runFile).catch(() => undefined)
+    if (info?.isFile() !== true) continue
+    try {
+      const record = JSON.parse(await readFile(runFile, 'utf8')) as {
+        taskId?: unknown
+      }
+      if (record.taskId !== taskId) continue
+    } catch {
+      continue
+    }
+    if (await removeFileIfExists(runFile)) deletedRuns += 1
+  }
+  return { deletedFiles, deletedRuns }
+}
+
 /**
  * Move task-scoped files (tables, run state, run records) between partitions.
  * The task document itself is moved by FileTaskDocumentStore.write.

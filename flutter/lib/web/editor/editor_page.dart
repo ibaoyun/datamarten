@@ -2752,7 +2752,7 @@ class _EditorPageState extends State<EditorPage> {
   }) async {
     final nameController = TextEditingController(text: preview.taskName);
     String partitionId = existing?.partitionId ?? 'default';
-    var overwriteTables = false;
+    var overwriteTables = existing == null;
     final partitions = _partitions.isEmpty
         ? const <PartitionSummary>[
             PartitionSummary(id: 'default', name: '默认分区'),
