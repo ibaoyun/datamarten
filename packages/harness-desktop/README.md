@@ -34,5 +34,5 @@ DataMarten 1.0 的 Harness Desktop 插件包。包含：
 
 ## 要求
 
-- Harness Desktop `0.2.3-alpha.3` 及以上（`<0.3.0`）
+- Harness Desktop `0.4.0-rc.1` 及以上（`<0.5.0`）
 - Playwright 首次运行会使用本机 Chrome/Edge，或自动安装 Chromium

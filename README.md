@@ -117,7 +117,7 @@ DataMarten 以 Harness Desktop 插件形式安装，普通用户**不需要安�
 
 > 注意：该插件目前仅支持 **Harness Desktop 桌面版**，不支持 Harness Web 或其他 Harness 入口。
 
-1. 安装 Harness Desktop（兼容 `>=0.2.3-alpha.3 <0.3.0`）。
+1. 安装 Harness Desktop（兼容 `>=0.4.0-rc.1 <0.5.0`）。
 2. 从 GitHub Releases 下载 `datamarten-harness-desktop-*.tgz` 插件包。
 3. 在 Harness Desktop 对话中发送：
 
