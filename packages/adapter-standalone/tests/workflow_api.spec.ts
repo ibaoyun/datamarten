@@ -109,10 +109,9 @@ class FakeChatBridge {
     return selection
   }
 
-  private fileAccessValue:
-    | { mode: 'off' }
-    | { mode: 'scoped'; roots: string[] }
-    | { mode: 'all' } = { mode: 'off' }
+  private fileAccessValue: { mode: 'read' } | { mode: 'full' } = {
+    mode: 'read',
+  }
 
   async fileAccess() {
     return this.fileAccessValue
@@ -120,22 +119,10 @@ class FakeChatBridge {
 
   async setFileAccess(
     _sessionId: string,
-    access:
-      | { mode: 'off' }
-      | { mode: 'scoped'; roots: string[] }
-      | { mode: 'all' },
+    access: { mode: 'read' } | { mode: 'full' },
   ) {
     this.fileAccessValue = access
     return access
-  }
-
-  async listLocalDirectories(path?: string) {
-    return {
-      path: path ?? '/home',
-      parent: '/',
-      home: '/home',
-      directories: [{ name: 'docs', path: `${path ?? '/home'}/docs` }],
-    }
   }
 }
 
@@ -285,7 +272,7 @@ describe('workflow API', () => {
     expect(chat.closed).toContain(sessionId)
   })
 
-  it('reads and updates the authoring chat local file scope', async () => {
+  it('reads and updates the authoring chat local file permission', async () => {
     const { taskId, workflowId } = await createTask()
     const created = await api(`/v1/tasks/${taskId}/authoring/chat/sessions`, {
       method: 'POST',
@@ -297,48 +284,43 @@ describe('workflow API', () => {
       `/v1/tasks/${taskId}/authoring/chat/sessions/${sessionId}/file-access`,
     )
     expect(initial.status).toBe(200)
-    expect(initial.body.fileAccess).toEqual({ mode: 'off' })
+    expect(initial.body.fileAccess).toEqual({ mode: 'read' })
 
-    const scoped = await api(
+    const full = await api(
       `/v1/tasks/${taskId}/authoring/chat/sessions/${sessionId}/file-access`,
       {
         method: 'POST',
-        body: JSON.stringify({
-          mode: 'scoped',
-          roots: ['/docs', '/docs', ' '],
-        }),
+        body: JSON.stringify({ mode: 'full' }),
       },
     )
-    expect(scoped.status).toBe(200)
-    expect(scoped.body.fileAccess).toEqual({
-      mode: 'scoped',
-      roots: ['/docs'],
-    })
+    expect(full.status).toBe(200)
+    expect(full.body.fileAccess).toEqual({ mode: 'full' })
     expect(
       (
         await api(
           `/v1/tasks/${taskId}/authoring/chat/sessions/${sessionId}/file-access`,
         )
       ).body.fileAccess,
-    ).toEqual({ mode: 'scoped', roots: ['/docs'] })
+    ).toEqual({ mode: 'full' })
+
+    const read = await api(
+      `/v1/tasks/${taskId}/authoring/chat/sessions/${sessionId}/file-access`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ mode: 'read' }),
+      },
+    )
+    expect(read.status).toBe(200)
+    expect(read.body.fileAccess).toEqual({ mode: 'read' })
 
     const invalid = await api(
       `/v1/tasks/${taskId}/authoring/chat/sessions/${sessionId}/file-access`,
       {
         method: 'POST',
-        body: JSON.stringify({ mode: 'scoped', roots: [] }),
+        body: JSON.stringify({ mode: 'scoped' }),
       },
     )
     expect(invalid.status).toBe(400)
-
-    const folders = await api(
-      `/v1/tasks/${taskId}/authoring/chat/local-directories?path=/docs`,
-    )
-    expect(folders.status).toBe(200)
-    expect(folders.body.path).toBe('/docs')
-    expect(folders.body.directories).toEqual([
-      { name: 'docs', path: '/docs/docs' },
-    ])
   })
 
   it('creates, lists and reads tasks and workflows', async () => {

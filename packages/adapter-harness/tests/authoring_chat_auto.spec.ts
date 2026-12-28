@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -170,9 +170,10 @@ interface FakeSubagentService {
 
 async function setup(
   replies: (string | StreamChunk[])[],
-  options: { subagents?: boolean } = {},
+  options: { subagents?: boolean; root?: string } = {},
 ) {
-  const root = await mkdtemp(join(tmpdir(), 'datamarten-chat-auto-'))
+  const root =
+    options.root ?? (await mkdtemp(join(tmpdir(), 'datamarten-chat-auto-')))
   const dataDir = join(root, 'tasks')
   const ctx = new Context()
   cleanups.push(async () => {
@@ -631,50 +632,126 @@ describe('Harness authoring chat auto apply', () => {
     expect(String(result?.['text'])).toContain('没有明确要求')
   })
 
-  it('stores and validates the per-session local file read scope', async () => {
-    const { chat, task, dataDir } = await setup(['好的。'])
-    const docsDir = join(dataDir, '..', 'docs')
-    await mkdir(docsDir, { recursive: true })
+  it('stores per-session local file permission with read as the default', async () => {
+    const { chat, task } = await setup(['好的。'])
     const info = await chat.create(task.id, task.activeWorkflowId!)
-    expect(await chat.fileAccess(info.sessionId)).toEqual({ mode: 'off' })
-    await expect(
-      chat.setFileAccess(info.sessionId, {
-        mode: 'scoped',
-        roots: [dataDir],
-      }),
-    ).rejects.toThrow('不能授权读取')
-    const access = await chat.setFileAccess(info.sessionId, {
-      mode: 'scoped',
-      roots: [docsDir],
-    })
-    expect(access.mode).toBe('scoped')
-    expect(access.mode === 'scoped' ? access.roots.length : 0).toBe(1)
-    const grantedRoot = access.mode === 'scoped' ? access.roots[0]! : ''
-    const listed = await chat.listLocalDirectories(docsDir)
-    expect(listed.path.toLowerCase()).toBe(grantedRoot.toLowerCase())
-    expect(listed.directories).toEqual([])
+    expect(await chat.fileAccess(info.sessionId)).toEqual({ mode: 'read' })
     expect(
-      chat
-        .poll(info.sessionId, 0)
-        .some((event) => event.type === 'file_access'),
-    ).toBe(true)
+      await chat.setFileAccess(info.sessionId, { mode: 'full' }),
+    ).toEqual({ mode: 'full' })
+    expect(await chat.fileAccess(info.sessionId)).toEqual({ mode: 'full' })
+    expect(
+      await chat.setFileAccess(info.sessionId, { mode: 'read' }),
+    ).toEqual({ mode: 'read' })
+    const fileAccessEvents = chat
+      .poll(info.sessionId, 0)
+      .filter((event) => event.type === 'file_access')
+    expect(fileAccessEvents).toHaveLength(2)
   })
 
-  it('lets the agent read granted local files and rejects paths outside scope', async () => {
-    const { chat, task, dataDir, adapter } = await setup([
-      toolCall('call-list', 'dm_chat_list_local_files', { path: '.' }),
-      toolCall('call-read', 'dm_chat_read_local_file', {
-        file_path: 'requirements.md',
-        offset: 1,
-        limit: 10,
-      }),
-      toolCall('call-outside', 'dm_chat_read_local_file', {
-        file_path: '../outside.txt',
-      }),
-      '读取完成。',
-    ])
-    const docsDir = join(dataDir, '..', 'docs')
-    const outsideFile = join(dataDir, '..', 'outside.txt')
+  it('reads any local file by default while protecting internal data and denying writes', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'datamarten-chat-docs-'))
+    const docsDir = join(root, 'docs')
+    const dataDir = join(root, 'tasks')
+    const outsideFile = join(root, 'outside.txt')
+    const { chat, task, adapter } = await setup(
+      [
+        toolCall('call-list', 'dm_chat_list_local_files', { path: docsDir }),
+        toolCall('call-read', 'dm_chat_read_local_file', {
+          file_path: join(docsDir, 'requirements.md'),
+          offset: 1,
+          limit: 10,
+        }),
+        toolCall('call-outside', 'dm_chat_read_local_file', {
+          file_path: outsideFile,
+        }),
+        toolCall('call-protected', 'dm_chat_read_local_file', {
+          file_path: join(dataDir, 'internal.txt'),
+        }),
+        toolCall('call-write', 'dm_chat_write_local_file', {
+          file_path: join(docsDir, 'created.txt'),
+          content: 'blocked',
+        }),
+        '读取完成。',
+      ],
+      { root },
+    )
+    await mkdir(docsDir, { recursive: true })
+    await mkdir(dataDir, { recursive: true })
+    await writeFile(
+      join(docsDir, 'requirements.md'),
+      'alpha line\nbeta line\n',
+      'utf8',
+    )
+    await writeFile(outsideFile, 'outside secret\n', 'utf8')
+    await writeFile(join(dataDir, 'internal.txt'), 'internal\n', 'utf8')
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    expect(await chat.fileAccess(info.sessionId)).toEqual({ mode: 'read' })
+    await chat.send(info.sessionId, '读取 docs 里的需求文档')
+    const events = await waitIdle(chat, info.sessionId)
+    const resultFor = (callId: string) =>
+      events.find(
+        (event) =>
+          event.type === 'tool_result' && event['callId'] === callId,
+      )
+    expect(resultFor('call-list')?.['isError']).toBe(false)
+    const listed = JSON.parse(String(resultFor('call-list')?.['text'])) as {
+      ok: boolean
+      entries: Array<{ name: string }>
+    }
+    expect(listed.ok).toBe(true)
+    expect(listed.entries.map((entry) => entry.name)).toContain(
+      'requirements.md',
+    )
+    expect(resultFor('call-read')?.['isError']).toBe(false)
+    const read = JSON.parse(String(resultFor('call-read')?.['text'])) as {
+      ok: boolean
+      content: string
+    }
+    expect(read.ok).toBe(true)
+    expect(read.content).toContain('alpha line')
+    expect(read.content).toContain('beta line')
+    expect(resultFor('call-outside')?.['isError']).toBe(false)
+    expect(String(resultFor('call-outside')?.['text'])).toContain(
+      'outside secret',
+    )
+    expect(resultFor('call-protected')?.['isError']).toBe(true)
+    expect(String(resultFor('call-protected')?.['text'])).toContain(
+      '不允许访问',
+    )
+    expect(resultFor('call-write')?.['isError']).toBe(true)
+    expect(String(resultFor('call-write')?.['text'])).toContain('只读')
+    const serialized = adapter.requests
+      .map((request) => JSON.stringify(request))
+      .join('\n')
+    expect(serialized).toContain('本地文件权限：本机所有文件（只读，默认）')
+  })
+
+  it('allows creating, editing, and deleting local files in full control mode', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'datamarten-chat-full-'))
+    const docsDir = join(root, 'docs')
+    const outsideFile = join(root, 'outside.txt')
+    const { chat, task, adapter } = await setup(
+      [
+        toolCall('call-write', 'dm_chat_write_local_file', {
+          file_path: join(docsDir, 'generated.txt'),
+          content: 'hello world\n',
+        }),
+        toolCall('call-edit', 'dm_chat_edit_local_file', {
+          file_path: join(docsDir, 'requirements.md'),
+          old_string: 'alpha line',
+          new_string: 'gamma line',
+        }),
+        toolCall('call-delete', 'dm_chat_delete_local_path', {
+          path: join(docsDir, 'generated.txt'),
+        }),
+        toolCall('call-mkdir', 'dm_chat_create_local_directory', {
+          path: join(docsDir, 'sub'),
+        }),
+        '完成。',
+      ],
+      { root },
+    )
     await mkdir(docsDir, { recursive: true })
     await writeFile(
       join(docsDir, 'requirements.md'),
@@ -683,64 +760,26 @@ describe('Harness authoring chat auto apply', () => {
     )
     await writeFile(outsideFile, 'outside secret\n', 'utf8')
     const info = await chat.create(task.id, task.activeWorkflowId!)
-    await chat.setFileAccess(info.sessionId, {
-      mode: 'scoped',
-      roots: [docsDir],
-    })
-    await chat.send(info.sessionId, '读取 docs 里的需求文档')
+    await chat.setFileAccess(info.sessionId, { mode: 'full' })
+    await chat.send(info.sessionId, '修改并整理 docs 目录')
     const events = await waitIdle(chat, info.sessionId)
-    const listResult = events.find(
-      (event) => event.type === 'tool_result' && event['callId'] === 'call-list',
-    )
-    expect(listResult?.['isError']).toBe(false)
-    const listed = JSON.parse(String(listResult?.['text'])) as {
-      ok: boolean
-      entries: Array<{ name: string }>
+    const resultFor = (callId: string) =>
+      events.find(
+        (event) =>
+          event.type === 'tool_result' && event['callId'] === callId,
+      )
+    for (const callId of ['call-write', 'call-edit', 'call-delete', 'call-mkdir']) {
+      expect(resultFor(callId)?.['isError']).toBe(false)
     }
-    expect(listed.ok).toBe(true)
-    expect(listed.entries.map((entry) => entry.name)).toContain(
-      'requirements.md',
+    expect(await readFile(join(docsDir, 'requirements.md'), 'utf8')).toBe(
+      'gamma line\nbeta line\n',
     )
-    const readResult = events.find(
-      (event) => event.type === 'tool_result' && event['callId'] === 'call-read',
-    )
-    expect(readResult?.['isError']).toBe(false)
-    const read = JSON.parse(String(readResult?.['text'])) as {
-      ok: boolean
-      content: string
-    }
-    expect(read.ok).toBe(true)
-    expect(read.content).toContain('alpha line')
-    expect(read.content).toContain('beta line')
-    const outsideResult = events.find(
-      (event) =>
-        event.type === 'tool_result' && event['callId'] === 'call-outside',
-    )
-    expect(outsideResult?.['isError']).toBe(true)
-    expect(String(outsideResult?.['text'])).toContain('不在授权的本地文件读取范围内')
+    await expect(stat(join(docsDir, 'generated.txt'))).rejects.toThrow()
+    expect((await stat(join(docsDir, 'sub'))).isDirectory()).toBe(true)
     const serialized = adapter.requests
       .map((request) => JSON.stringify(request))
       .join('\n')
-    expect(serialized).toContain('本地文件读取权限：已开启')
-    expect(serialized).toContain(JSON.stringify(docsDir).slice(1, -1))
-  })
-
-  it('denies local file tools while permission is off', async () => {
-    const { chat, task, dataDir } = await setup([
-      toolCall('call-off', 'dm_chat_read_local_file', {
-        file_path: '../outside.txt',
-      }),
-      '需要用户授权。',
-    ])
-    await writeFile(join(dataDir, '..', 'outside.txt'), 'secret\n', 'utf8')
-    const info = await chat.create(task.id, task.activeWorkflowId!)
-    await chat.send(info.sessionId, '读取一个本地文件')
-    const events = await waitIdle(chat, info.sessionId)
-    const result = events.find(
-      (event) => event.type === 'tool_result' && event['callId'] === 'call-off',
-    )
-    expect(result?.['isError']).toBe(true)
-    expect(String(result?.['text'])).toContain('尚未开启本地文件读取权限')
+    expect(serialized).toContain('本地文件权限：完全控制')
   })
 
 })

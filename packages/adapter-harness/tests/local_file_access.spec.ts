@@ -1,15 +1,18 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AuthoringChatFileAccess } from '@datamarten/adapter-standalone'
 import {
+  createLocalDirectory,
   defaultFileAccess,
-  listLocalDirectoriesForPicker,
+  deleteLocalPath,
+  editLocalFile,
   listLocalFiles,
+  normalizeFileAccess,
   readLocalFile,
   searchLocalFiles,
-  validateLocalFileAccess,
+  writeLocalFile,
 } from '../src/local_file_access.ts'
 
 const cleanups: (() => Promise<void>)[] = []
@@ -43,61 +46,43 @@ async function workspace() {
   return { root, allowed, notes, outside, secret }
 }
 
-describe('local file access permissions', () => {
-  it('defaults to off and rejects reads until the user grants access', async () => {
+describe('local file permissions', () => {
+  it('defaults to whole-computer read and migrates old permission shapes', () => {
+    expect(defaultFileAccess()).toEqual({ mode: 'read' })
+    expect(normalizeFileAccess({ mode: 'full' })).toEqual({ mode: 'full' })
+    expect(normalizeFileAccess({ mode: 'read' })).toEqual({ mode: 'read' })
+    expect(normalizeFileAccess({ mode: 'off' })).toEqual({ mode: 'read' })
+    expect(normalizeFileAccess({ mode: 'all' })).toEqual({ mode: 'read' })
+    expect(
+      normalizeFileAccess({ mode: 'scoped', roots: ['/tmp'] }),
+    ).toEqual({ mode: 'read' })
+    expect(normalizeFileAccess(undefined)).toEqual({ mode: 'read' })
+  })
+
+  it('lists local folders by default', async () => {
     const { notes } = await workspace()
-    expect(defaultFileAccess()).toEqual({ mode: 'off' })
-    await expect(
-      listLocalFiles(defaultFileAccess(), notes),
-    ).rejects.toThrow('本地文件读取权限未开启')
-    await expect(
-      readLocalFile(defaultFileAccess(), join(notes, 'a.md'), 1, 10),
-    ).rejects.toThrow('本地文件读取权限未开启')
-  })
-
-  it('validates scoped roots and canonicalizes them', async () => {
-    const { allowed, notes, secret } = await workspace()
-    const access = await validateLocalFileAccess(
-      { mode: 'scoped', roots: [allowed, notes] },
-      [],
-    )
-    expect(access.mode).toBe('scoped')
-    if (access.mode !== 'scoped') return
-    expect(access.roots).toHaveLength(1)
-    expect(access.roots[0]?.toLowerCase()).toBe(allowed.toLowerCase())
-
-    await expect(
-      validateLocalFileAccess({ mode: 'scoped', roots: ['relative/path'] }, []),
-    ).rejects.toThrow('绝对路径')
-    await expect(
-      validateLocalFileAccess(
-        { mode: 'scoped', roots: [join(notes, 'a.md')] },
-        [],
-      ),
-    ).rejects.toThrow('不是文件夹')
-    await expect(
-      validateLocalFileAccess({ mode: 'scoped', roots: [secret] }, [allowed]),
-    ).rejects.toThrow('不能授权读取')
-  })
-
-  it('lists folders and reads authorized text files with pagination', async () => {
-    const { allowed, notes } = await workspace()
-    const access: AuthoringChatFileAccess = {
-      mode: 'scoped',
-      roots: [allowed],
-    }
-    const listing = (await listLocalFiles(access, 'notes')) as {
+    const listing = (await listLocalFiles(defaultFileAccess(), notes)) as {
       ok: boolean
       path: string
       entries: Array<{ name: string; type: string }>
     }
     expect(listing.ok).toBe(true)
     expect(listing.path.toLowerCase()).toBe(notes.toLowerCase())
-    expect(
-      listing.entries.map((entry) => entry.name).sort(),
-    ).toEqual(['a.md', 'find-needle-name.txt'])
+    expect(listing.entries.map((entry) => entry.name).sort()).toEqual([
+      'a.md',
+      'find-needle-name.txt',
+    ])
+  })
 
-    const first = (await readLocalFile(access, 'notes/a.md', 2, 2)) as {
+  it('reads files with absolute paths, pagination, and binary rejection', async () => {
+    const { allowed, notes, outside } = await workspace()
+    const access = defaultFileAccess()
+    const first = (await readLocalFile(
+      access,
+      join(notes, 'a.md'),
+      2,
+      2,
+    )) as {
       ok: boolean
       content: string
       totalLines: number
@@ -110,7 +95,12 @@ describe('local file access permissions', () => {
     expect(first.truncated).toBe(true)
     expect(first.nextOffset).toBe(4)
 
-    const last = (await readLocalFile(access, 'notes/a.md', 4, 10)) as {
+    const last = (await readLocalFile(
+      access,
+      join(notes, 'a.md'),
+      4,
+      10,
+    )) as {
       content: string
       truncated: boolean
       nextOffset?: number
@@ -118,44 +108,25 @@ describe('local file access permissions', () => {
     expect(last.content).toBe('4\tline four')
     expect(last.truncated).toBe(false)
     expect(last.nextOffset).toBeUndefined()
-  })
 
-  it('rejects paths outside the granted scope and binary files', async () => {
-    const { allowed, notes, outside, secret } = await workspace()
-    const access: AuthoringChatFileAccess = {
-      mode: 'scoped',
-      roots: [allowed],
-    }
-    await expect(
-      readLocalFile(access, join(outside, 'private.txt'), 1, 10),
-    ).rejects.toThrow('不在授权的本地文件读取范围内')
-    await expect(
-      readLocalFile(access, '../outside/private.txt', 1, 10),
-    ).rejects.toThrow('不在授权的本地文件读取范围内')
+    const outsideRead = (await readLocalFile(
+      access,
+      join(outside, 'private.txt'),
+      1,
+      10,
+    )) as { content: string }
+    expect(outsideRead.content).toContain('outside secret')
+
     await expect(
       readLocalFile(access, join(allowed, 'binary.dat'), 1, 10),
     ).rejects.toThrow('二进制文件')
-    await expect(
-      readLocalFile(
-        access,
-        join(secret, 'internal.txt'),
-        1,
-        10,
-        [secret],
-      ),
-    ).rejects.toThrow('不允许读取')
-    expect(notes.toLowerCase()).toContain('allowed')
   })
 
-  it('searches file names and text content inside the scope', async () => {
-    const { allowed } = await workspace()
-    const access: AuthoringChatFileAccess = {
-      mode: 'scoped',
-      roots: [allowed],
-    }
+  it('searches local file names and text content', async () => {
+    const { allowed, notes } = await workspace()
     const result = (await searchLocalFiles(
-      access,
-      '.',
+      defaultFileAccess(),
+      allowed,
       'needle',
       50,
     )) as {
@@ -169,8 +140,7 @@ describe('local file access permissions', () => {
       result.matches.some(
         (match) =>
           match.type === 'content' &&
-          match.path.toLowerCase() ===
-            join(allowed, 'notes', 'a.md').toLowerCase() &&
+          match.path.toLowerCase() === join(notes, 'a.md').toLowerCase() &&
           match.line === 2,
       ),
     ).toBe(true)
@@ -183,34 +153,121 @@ describe('local file access permissions', () => {
     ).toBe(true)
   })
 
-  it('allows full-computer read-only mode but still protects internal paths', async () => {
-    const { root, outside, secret } = await workspace()
-    const access: AuthoringChatFileAccess = { mode: 'all' }
-    const read = (await readLocalFile(
-      access,
-      join(outside, 'private.txt'),
-      1,
-      10,
-      [secret],
-    )) as { content: string }
-    expect(read.content).toContain('outside secret')
+  it('protects internal DataMarten and Harness paths from read, search, and writes', async () => {
+    const { allowed, secret } = await workspace()
+    const access = defaultFileAccess()
     await expect(
       readLocalFile(access, join(secret, 'internal.txt'), 1, 10, [secret]),
-    ).rejects.toThrow('不允许读取')
-    expect(root.length).toBeGreaterThan(0)
+    ).rejects.toThrow('不允许访问')
+    const listing = (await listLocalFiles(access, allowed, [secret])) as {
+      entries: Array<{ name: string }>
+    }
+    expect(listing.entries.map((entry) => entry.name)).not.toContain('secret')
+    const search = (await searchLocalFiles(
+      access,
+      allowed,
+      'internal',
+      50,
+      [secret],
+    )) as { matches: Array<{ path: string }> }
+    expect(search.matches).toEqual([])
+    await expect(
+      writeLocalFile(
+        { mode: 'full' },
+        join(secret, 'new.txt'),
+        'x',
+        false,
+        true,
+        [secret],
+      ),
+    ).rejects.toThrow('不允许访问')
   })
 
-  it('lists child directories for the folder picker', async () => {
+  it('denies file mutations in the default read permission', async () => {
+    const { notes } = await workspace()
+    const access = defaultFileAccess()
+    await expect(
+      writeLocalFile(access, join(notes, 'new.txt'), 'x', false, true),
+    ).rejects.toThrow('只读')
+    await expect(
+      editLocalFile(access, join(notes, 'a.md'), 'line one', 'line 1', false),
+    ).rejects.toThrow('只读')
+    await expect(
+      createLocalDirectory(access, join(notes, 'new-dir'), true),
+    ).rejects.toThrow('只读')
+    await expect(
+      deleteLocalPath(access, join(notes, 'a.md'), false),
+    ).rejects.toThrow('只读')
+  })
+
+  it('writes, edits, creates directories, and deletes with full control', async () => {
     const { allowed, notes } = await workspace()
-    const listing = await listLocalDirectoriesForPicker(allowed)
-    expect(listing.path.toLowerCase()).toBe(allowed.toLowerCase())
+    const full: AuthoringChatFileAccess = { mode: 'full' }
+    const nested = join(allowed, 'generated', 'deep', 'out.txt')
+    const created = (await writeLocalFile(
+      full,
+      nested,
+      'hello\nworld\n',
+      false,
+      true,
+    )) as { ok: boolean; created: boolean }
+    expect(created.ok).toBe(true)
+    expect(created.created).toBe(true)
+    expect(await readFile(nested, 'utf8')).toBe('hello\nworld\n')
+
+    await writeLocalFile(full, nested, 'one\n', false, true)
+    expect(await readFile(nested, 'utf8')).toBe('one\n')
+    await writeLocalFile(full, nested, 'two\n', true, true)
+    expect(await readFile(nested, 'utf8')).toBe('one\ntwo\n')
+
+    const aFile = join(notes, 'a.md')
+    const edited = (await editLocalFile(
+      full,
+      aFile,
+      'needle in content',
+      'replaced',
+      false,
+    )) as { ok: boolean; replacements: number }
+    expect(edited.ok).toBe(true)
+    expect(edited.replacements).toBe(1)
+    expect(await readFile(aFile, 'utf8')).toContain('replaced')
+
+    await writeFile(aFile, 'dup dup dup\n', 'utf8')
+    await expect(
+      editLocalFile(full, aFile, 'dup', 'x', false),
+    ).rejects.toThrow('出现了 3 次')
+    await editLocalFile(full, aFile, 'dup', 'x', true)
+    expect(await readFile(aFile, 'utf8')).toBe('x x x\n')
+
+    const dir = join(allowed, 'made-dir')
+    const made = (await createLocalDirectory(full, dir, true)) as {
+      created: boolean
+    }
+    expect(made.created).toBe(true)
+    expect((await stat(dir)).isDirectory()).toBe(true)
     expect(
-      listing.directories.map((entry) => entry.name).sort(),
-    ).toEqual(['notes', 'secret'])
-    expect(listing.home.length).toBeGreaterThan(0)
-    expect(listing.parent?.toLowerCase()).toBe(
-      join(allowed, '..').toLowerCase(),
-    )
-    expect(notes.length).toBeGreaterThan(0)
+      ((await createLocalDirectory(full, dir, true)) as { created: boolean })
+        .created,
+    ).toBe(false)
+
+    await writeLocalFile(full, join(dir, 'inside.txt'), 'x', false, true)
+    await expect(
+      deleteLocalPath(full, dir, false),
+    ).rejects.toThrow('目录非空')
+    await deleteLocalPath(full, dir, true)
+    await expect(stat(dir)).rejects.toThrow()
+    await deleteLocalPath(full, nested, false)
+    await expect(stat(nested)).rejects.toThrow()
+  })
+
+  it('refuses dangerous deletions and protected ancestors', async () => {
+    const { allowed, secret } = await workspace()
+    const full: AuthoringChatFileAccess = { mode: 'full' }
+    await expect(
+      deleteLocalPath(full, homedir(), true, []),
+    ).rejects.toThrow('用户主目录')
+    await expect(
+      deleteLocalPath(full, allowed, true, [secret]),
+    ).rejects.toThrow('不能删除包含')
   })
 })

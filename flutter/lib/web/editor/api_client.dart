@@ -736,43 +736,24 @@ class DataMartenApi {
     final access = data['fileAccess'];
     return access is Map
         ? Map<String, dynamic>.from(access)
-        : <String, dynamic>{'mode': 'off'};
+        : <String, dynamic>{'mode': 'read'};
   }
 
   Future<Map<String, dynamic>> setAuthoringChatFileAccess(
     String taskId,
     String sessionId, {
     required String mode,
-    List<String> roots = const [],
   }) async {
     final data = await _send(
       'POST',
       '/v1/tasks/${Uri.encodeComponent(taskId)}/authoring/chat/sessions/'
           '${Uri.encodeComponent(sessionId)}/file-access',
-      body: <String, dynamic>{
-        'mode': mode,
-        if (mode == 'scoped') 'roots': roots,
-      },
+      body: <String, dynamic>{'mode': mode},
     );
     final access = data['fileAccess'];
     return access is Map
         ? Map<String, dynamic>.from(access)
-        : <String, dynamic>{'mode': 'off'};
-  }
-
-  Future<Map<String, dynamic>> listAuthoringLocalDirectories(
-    String taskId, {
-    String? path,
-  }) async {
-    final query = path == null || path.isEmpty
-        ? ''
-        : '?path=${Uri.encodeQueryComponent(path)}';
-    final data = await _send(
-      'GET',
-      '/v1/tasks/${Uri.encodeComponent(taskId)}/authoring/chat/'
-          'local-directories$query',
-    );
-    return Map<String, dynamic>.from(data);
+        : <String, dynamic>{'mode': 'read'};
   }
 
   Future<List<Map<String, dynamic>>> pollAuthoringChat(

@@ -597,40 +597,6 @@ async function route(
     parts[1] === 'tasks' &&
     parts[3] === 'authoring' &&
     parts[4] === 'chat' &&
-    parts[5] === 'local-directories'
-  ) {
-    if (parts.length !== 6 || method !== 'GET') {
-      throw new HttpError(404, 'not found')
-    }
-    if (authoringChat == null) {
-      throw new HttpError(
-        503,
-        'authoring chat requires the Harness adapter editor bridge',
-        'authoring-chat-not-configured',
-      )
-    }
-    const listing = authoringChat.listLocalDirectories
-    if (listing == null) {
-      throw new HttpError(
-        501,
-        'local directory browsing is not supported by this adapter',
-      )
-    }
-    const requested = url.searchParams.get('path')?.trim()
-    const result = await listing.call(
-      authoringChat,
-      requested === undefined || requested.length === 0
-        ? undefined
-        : requested,
-    )
-    sendJson(response, 200, { ok: true, ...result })
-    return
-  }
-
-  if (
-    parts[1] === 'tasks' &&
-    parts[3] === 'authoring' &&
-    parts[4] === 'chat' &&
     parts[5] === 'sessions'
   ) {
     if (authoringChat == null) {
@@ -684,7 +650,7 @@ async function route(
       if (method === 'GET') {
         const access =
           authoringChat.fileAccess == null
-            ? ({ mode: 'off' } as const)
+            ? ({ mode: 'read' } as const)
             : await authoringChat.fileAccess(sessionId)
         sendJson(response, 200, { ok: true, fileAccess: access })
         return
@@ -2524,23 +2490,13 @@ function parseFileAccess(
   body: Record<string, unknown>,
 ): AuthoringChatFileAccess {
   const mode = body['mode']
-  if (mode === 'off') return { mode: 'off' }
-  if (mode === 'all') return { mode: 'all' }
-  if (mode === 'scoped') {
-    const roots = requireStringArray(body, 'roots')
-      .map((root) => root.trim())
-      .filter((root) => root.length > 0)
-    if (roots.length === 0) {
-      throw new HttpError(
-        400,
-        '"roots" must contain at least one directory path',
-      )
-    }
-    return { mode: 'scoped', roots: [...new Set(roots)] }
+  if (mode === 'full') return { mode: 'full' }
+  if (mode === 'read' || mode === 'all' || mode === 'off') {
+    return { mode: 'read' }
   }
   throw new HttpError(
     400,
-    '"mode" must be one of off, scoped, all',
+    '"mode" must be one of read, full',
   )
 }
 

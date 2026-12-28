@@ -1,37 +1,57 @@
 /**
- * Permission-scoped, read-only access to local files for authoring chat.
+ * Local-file permission helpers for authoring chat.
  *
- * The model only sees dm_chat_* file tools. Every call resolves paths against
- * the session's granted roots and canonicalizes them before reading, so a
- * symlink inside an allowed folder cannot escape the granted scope.
+ * Default permission (`read`) allows reading any local text file. The optional
+ * `full` permission additionally allows creating, editing, and deleting files.
+ * Internal DataMarten data and Harness session data stay protected in both
+ * modes. Every path is canonicalized before access, so relative segments and
+ * symlinks cannot bypass the protected-path checks.
  */
 
-import { readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-} from 'node:path'
-import type {
-  AuthoringChatFileAccess,
-  AuthoringLocalDirectoryListing,
-} from '@datamarten/adapter-standalone'
+  appendFile,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  rmdir,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import type { AuthoringChatFileAccess } from '@datamarten/adapter-standalone'
 
 export const LOCAL_FILE_LIST_TOOL_NAME = 'dm_chat_list_local_files'
 export const LOCAL_FILE_SEARCH_TOOL_NAME = 'dm_chat_search_local_files'
 export const LOCAL_FILE_READ_TOOL_NAME = 'dm_chat_read_local_file'
+export const LOCAL_FILE_WRITE_TOOL_NAME = 'dm_chat_write_local_file'
+export const LOCAL_FILE_EDIT_TOOL_NAME = 'dm_chat_edit_local_file'
+export const LOCAL_FILE_CREATE_DIRECTORY_TOOL_NAME =
+  'dm_chat_create_local_directory'
+export const LOCAL_FILE_DELETE_TOOL_NAME = 'dm_chat_delete_local_path'
 
-export const LOCAL_FILE_TOOL_NAMES: ReadonlySet<string> = new Set([
+export const LOCAL_FILE_READ_TOOL_NAMES: ReadonlySet<string> = new Set([
   LOCAL_FILE_LIST_TOOL_NAME,
   LOCAL_FILE_SEARCH_TOOL_NAME,
   LOCAL_FILE_READ_TOOL_NAME,
 ])
 
-const MAX_ROOT_COUNT = 20
+export const LOCAL_FILE_MUTATION_TOOL_NAMES: ReadonlySet<string> = new Set([
+  LOCAL_FILE_WRITE_TOOL_NAME,
+  LOCAL_FILE_EDIT_TOOL_NAME,
+  LOCAL_FILE_CREATE_DIRECTORY_TOOL_NAME,
+  LOCAL_FILE_DELETE_TOOL_NAME,
+])
+
+export const LOCAL_FILE_TOOL_NAMES: ReadonlySet<string> = new Set([
+  ...LOCAL_FILE_READ_TOOL_NAMES,
+  ...LOCAL_FILE_MUTATION_TOOL_NAMES,
+])
+
 const MAX_LIST_ENTRIES = 300
 const READ_MAX_BYTES = 2 * 1024 * 1024
 const READ_DEFAULT_LINES = 200
@@ -42,7 +62,6 @@ const SEARCH_MAX_FILE_BYTES = 512 * 1024
 const SEARCH_MAX_FILES_VISITED = 2000
 const SEARCH_MAX_RESULTS = 100
 const SEARCH_MAX_MATCHES_PER_FILE = 5
-const PICKER_MAX_DIRECTORIES = 500
 const IGNORED_SEARCH_DIRECTORIES = new Set([
   '.git',
   '.hg',
@@ -63,32 +82,28 @@ const IGNORED_SEARCH_DIRECTORIES = new Set([
 ])
 
 export function defaultFileAccess(): AuthoringChatFileAccess {
-  return { mode: 'off' }
+  return { mode: 'read' }
 }
 
-/** Normalize persisted or untrusted input into a valid-shaped permission. */
+/**
+ * Normalize persisted or untrusted input. Older persisted shapes (`off`,
+ * `all`, `scoped`) migrate to the default whole-computer read permission.
+ */
 export function normalizeFileAccess(value: unknown): AuthoringChatFileAccess {
-  if (value == null || typeof value !== 'object') return defaultFileAccess()
-  const raw = value as { mode?: unknown; roots?: unknown }
-  if (raw.mode === 'off') return { mode: 'off' }
-  if (raw.mode === 'all') return { mode: 'all' }
-  if (raw.mode === 'scoped' && Array.isArray(raw.roots)) {
-    const seen = new Set<string>()
-    const roots: string[] = []
-    for (const item of raw.roots) {
-      if (typeof item !== 'string') continue
-      const trimmed = item.trim()
-      if (trimmed.length === 0) continue
-      const key =
-        process.platform === 'win32' ? trimmed.toLowerCase() : trimmed
-      if (seen.has(key)) continue
-      seen.add(key)
-      roots.push(trimmed)
-      if (roots.length >= MAX_ROOT_COUNT) break
+  if (value != null && typeof value === 'object') {
+    if ((value as { mode?: unknown }).mode === 'full') {
+      return { mode: 'full' }
     }
-    return roots.length > 0 ? { mode: 'scoped', roots } : defaultFileAccess()
   }
-  return defaultFileAccess()
+  return { mode: 'read' }
+}
+
+function requireFullAccess(access: AuthoringChatFileAccess): void {
+  if (access.mode !== 'full') {
+    throw new Error(
+      '当前本地文件权限为只读（默认）。需要创建、修改或删除文件时，请提示用户在 DataMarten 对话输入区的“文件权限”中切换为“完全控制”。',
+    )
+  }
 }
 
 function expandHome(input: string): string {
@@ -97,6 +112,11 @@ function expandHome(input: string): string {
     return join(homedir(), input.slice(2))
   }
   return input
+}
+
+function resolveInputPath(input: string): string {
+  const expanded = expandHome(input)
+  return isAbsolute(expanded) ? resolve(expanded) : resolve(homedir(), expanded)
 }
 
 function comparablePath(input: string): string {
@@ -136,138 +156,98 @@ function assertNotProtected(
   for (const root of protectedRoots) {
     if (isWithin(root, target)) {
       throw new Error(
-        `该路径属于 DataMarten 内部数据或 Harness 会话数据，不允许读取：${target}`,
+        `该路径属于 DataMarten 内部数据或 Harness 会话数据，不允许访问：${target}`,
       )
     }
   }
 }
 
-async function canonicalRoots(roots: readonly string[]): Promise<string[]> {
-  const canonical: string[] = []
-  for (const root of roots) {
-    const resolved = await canonicalIfExists(resolve(expandHome(root)))
-    if (resolved !== undefined) canonical.push(resolved)
-  }
-  return canonical
-}
-
-interface ResolvedTarget {
-  path: string
-  roots: string[]
-}
-
-async function resolveAllowedTarget(
-  access: AuthoringChatFileAccess,
+async function resolveExistingPath(
   rawPath: string | undefined,
   protectedRoots: readonly string[],
-  options: { allowEmpty: boolean },
-): Promise<ResolvedTarget> {
-  if (access.mode === 'off') {
-    throw new Error(
-      '本地文件读取权限未开启。请用户在 DataMarten 对话输入区的“文件权限”中授权读取范围后再试。',
-    )
-  }
+  options: { allowEmpty?: boolean } = {},
+): Promise<string> {
   const input = (rawPath ?? '').trim()
-  if (input.length === 0 && !options.allowEmpty) {
+  if (input.length === 0 && options.allowEmpty !== true) {
     throw new Error('必须提供要访问的文件或目录路径。')
   }
-  if (access.mode === 'all') {
-    const candidate =
-      input.length === 0
-        ? homedir()
-        : isAbsolute(expandHome(input))
-          ? resolve(expandHome(input))
-          : resolve(homedir(), expandHome(input))
-    const canonical = await canonicalIfExists(candidate)
-    if (canonical === undefined) {
-      throw new Error(`文件或目录不存在：${candidate}`)
-    }
-    const protectedCanonical = await canonicalProtectedRoots(protectedRoots)
-    assertNotProtected(canonical, protectedCanonical)
-    return { path: canonical, roots: [] }
-  }
-
-  const roots = await canonicalRoots(access.roots)
-  if (roots.length === 0) {
-    throw new Error('已授权的本地目录当前不可用，请用户重新选择文件夹。')
-  }
-  let candidate: string
-  const expandedInput = expandHome(input)
-  if (input.length === 0) {
-    candidate = roots[0]!
-  } else if (isAbsolute(expandedInput)) {
-    candidate = resolve(expandedInput)
-  } else {
-    candidate = resolve(roots[0]!, expandedInput)
-    const direct = await canonicalIfExists(candidate)
-    if (direct === undefined) {
-      for (const root of roots.slice(1)) {
-        const alt = resolve(root, expandedInput)
-        const canonicalAlt = await canonicalIfExists(alt)
-        if (canonicalAlt !== undefined) {
-          candidate = alt
-          break
-        }
-      }
-    }
-  }
+  const candidate = input.length === 0 ? homedir() : resolveInputPath(input)
   const canonical = await canonicalIfExists(candidate)
   if (canonical === undefined) {
     throw new Error(`文件或目录不存在：${candidate}`)
   }
-  if (!roots.some((root) => isWithin(root, canonical))) {
-    throw new Error(
-      `路径不在授权的本地文件读取范围内：${canonical}。已授权目录：${roots.join('、')}`,
-    )
-  }
-  const protectedCanonical = await canonicalProtectedRoots(protectedRoots)
-  assertNotProtected(canonical, protectedCanonical)
-  return { path: canonical, roots }
+  assertNotProtected(canonical, await canonicalProtectedRoots(protectedRoots))
+  return canonical
 }
 
-export async function validateLocalFileAccess(
-  input: AuthoringChatFileAccess,
+interface WritableTarget {
+  path: string
+  exists: boolean
+}
+
+async function resolveWritablePath(
+  rawPath: string | undefined,
   protectedRoots: readonly string[],
-): Promise<AuthoringChatFileAccess> {
-  const access = normalizeFileAccess(input)
-  if (access.mode !== 'scoped') return access
-  const canonicalRoots: string[] = []
-  for (const rawRoot of access.roots) {
-    const trimmed = rawRoot.trim()
-    if (trimmed.length === 0) continue
-    const expanded = expandHome(trimmed)
-    if (!isAbsolute(expanded)) {
-      throw new Error(`授权目录必须是绝对路径：${trimmed}`)
-    }
-    const canonical = await canonicalIfExists(resolve(expanded))
-    if (canonical === undefined) {
-      throw new Error(`授权目录不存在：${trimmed}`)
-    }
-    const info = await stat(canonical)
-    if (!info.isDirectory()) {
-      throw new Error(`授权路径不是文件夹：${trimmed}`)
-    }
-    const protectedCanonical = await canonicalProtectedRoots(protectedRoots)
-    if (protectedCanonical.some((root) => isWithin(root, canonical))) {
-      throw new Error(`不能授权读取 DataMarten 内部数据或 Harness 会话数据：${trimmed}`)
-    }
-    if (canonicalRoots.some((root) => isWithin(root, canonical))) {
-      // A child folder is already covered by its parent root.
-      continue
-    }
-    const withoutChildren = canonicalRoots.filter(
-      (root) => !isWithin(canonical, root),
-    )
-    withoutChildren.push(canonical)
-    canonicalRoots.splice(0, canonicalRoots.length, ...withoutChildren)
+): Promise<WritableTarget> {
+  const input = (rawPath ?? '').trim()
+  if (input.length === 0) {
+    throw new Error('必须提供目标文件或目录路径。')
   }
-  if (canonicalRoots.length === 0) {
-    throw new Error('请至少选择一个要授权读取的文件夹。')
+  const candidate = resolveInputPath(input)
+  const protectedCanonical = await canonicalProtectedRoots(protectedRoots)
+  assertNotProtected(candidate, protectedCanonical)
+  const existing = await canonicalIfExists(candidate)
+  if (existing !== undefined) {
+    assertNotProtected(existing, protectedCanonical)
+    return { path: existing, exists: true }
   }
-  if (canonicalRoots.length > MAX_ROOT_COUNT) {
-    throw new Error(`最多授权 ${MAX_ROOT_COUNT} 个文件夹。`)
+  try {
+    const linkInfo = await lstat(candidate)
+    if (linkInfo.isSymbolicLink()) {
+      throw new Error(`无法写入无效的符号链接：${candidate}`)
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('无效的符号链接')) {
+      throw error
+    }
   }
-  return { mode: 'scoped', roots: canonicalRoots }
+  let ancestor = dirname(candidate)
+  const suffix = [basename(candidate)]
+  while (true) {
+    const canonicalAncestor = await canonicalIfExists(ancestor)
+    if (canonicalAncestor !== undefined) {
+      const target = join(canonicalAncestor, ...suffix.reverse())
+      assertNotProtected(target, protectedCanonical)
+      return { path: target, exists: false }
+    }
+    const parent = dirname(ancestor)
+    if (parent === ancestor) {
+      throw new Error(`无法解析目标路径：${candidate}`)
+    }
+    suffix.push(basename(ancestor))
+    ancestor = parent
+  }
+}
+
+async function assertSafeToDelete(
+  target: string,
+  protectedRoots: readonly string[],
+): Promise<void> {
+  const protectedCanonical = await canonicalProtectedRoots(protectedRoots)
+  assertNotProtected(target, protectedCanonical)
+  if (comparablePath(target) === comparablePath(dirname(target))) {
+    throw new Error('不能删除磁盘根目录。')
+  }
+  if (comparablePath(target) === comparablePath(homedir())) {
+    throw new Error('不能删除用户主目录。')
+  }
+  for (const root of protectedCanonical) {
+    if (isWithin(target, root)) {
+      throw new Error(
+        '不能删除包含 DataMarten 内部数据或 Harness 会话数据的目录。',
+      )
+    }
+  }
 }
 
 interface ListedEntry {
@@ -279,22 +259,19 @@ interface ListedEntry {
 }
 
 export async function listLocalFiles(
-  access: AuthoringChatFileAccess,
+  _access: AuthoringChatFileAccess,
   rawPath: string | undefined,
   protectedRoots?: readonly string[],
 ): Promise<Record<string, unknown>> {
-  const { path, roots } = await resolveAllowedTarget(
-    access,
-    rawPath,
-    protectedRoots ?? [],
-    { allowEmpty: true },
-  )
+  const protectedCanonical = await canonicalProtectedRoots(protectedRoots)
+  const path = await resolveExistingPath(rawPath, protectedRoots ?? [], {
+    allowEmpty: true,
+  })
   const info = await stat(path)
   if (!info.isDirectory()) {
     throw new Error(`不是文件夹：${path}`)
   }
   const dirents = await readdir(path, { withFileTypes: true })
-  const protectedCanonical = await canonicalProtectedRoots(protectedRoots)
   const entries: ListedEntry[] = []
   for (const dirent of dirents) {
     const entryPath = join(path, dirent.name)
@@ -333,7 +310,6 @@ export async function listLocalFiles(
   return {
     ok: true,
     path,
-    ...(access.mode === 'scoped' ? { allowedRoots: roots } : {}),
     entries: entries.slice(0, MAX_LIST_ENTRIES),
     totalEntries: entries.length,
     ...(truncated
@@ -345,19 +321,35 @@ export async function listLocalFiles(
   }
 }
 
-function decodeText(buffer: Buffer): { text: string; encoding: string } | undefined {
+function decodeText(
+  buffer: Buffer,
+): { text: string; encoding: string; bom: boolean } | undefined {
   if (buffer.length >= 2) {
     if (buffer[0] === 0xff && buffer[1] === 0xfe) {
       return {
         text: new TextDecoder('utf-16le').decode(buffer.subarray(2)),
         encoding: 'utf-16le',
+        bom: true,
       }
     }
     if (buffer[0] === 0xfe && buffer[1] === 0xff) {
       return {
         text: new TextDecoder('utf-16be').decode(buffer.subarray(2)),
         encoding: 'utf-16be',
+        bom: true,
       }
+    }
+  }
+  if (
+    buffer.length >= 3 &&
+    buffer[0] === 0xef &&
+    buffer[1] === 0xbb &&
+    buffer[2] === 0xbf
+  ) {
+    return {
+      text: buffer.subarray(3).toString('utf8'),
+      encoding: 'utf-8',
+      bom: true,
     }
   }
   const sampleLength = Math.min(buffer.length, 8192)
@@ -368,9 +360,29 @@ function decodeText(buffer: Buffer): { text: string; encoding: string } | undefi
     if (byte < 7 || (byte > 13 && byte < 32)) control += 1
   }
   if (sampleLength > 0 && control / sampleLength > 0.1) return undefined
-  let text = buffer.toString('utf8')
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
-  return { text, encoding: 'utf-8' }
+  return {
+    text: buffer.toString('utf8'),
+    encoding: 'utf-8',
+    bom: false,
+  }
+}
+
+function encodeText(text: string, encoding: string, bom: boolean): Buffer {
+  if (encoding === 'utf-16le') {
+    const body = Buffer.from(text, 'utf16le')
+    return bom ? Buffer.concat([Buffer.from([0xff, 0xfe]), body]) : body
+  }
+  if (encoding === 'utf-16be') {
+    const little = Buffer.from(text, 'utf16le')
+    const big = Buffer.alloc(little.length)
+    for (let index = 0; index + 1 < little.length; index += 2) {
+      big[index] = little[index + 1]!
+      big[index + 1] = little[index]!
+    }
+    return bom ? Buffer.concat([Buffer.from([0xfe, 0xff]), big]) : big
+  }
+  const body = Buffer.from(text, 'utf8')
+  return bom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), body]) : body
 }
 
 function splitLines(text: string): string[] {
@@ -380,18 +392,13 @@ function splitLines(text: string): string[] {
 }
 
 export async function readLocalFile(
-  access: AuthoringChatFileAccess,
+  _access: AuthoringChatFileAccess,
   rawPath: string | undefined,
   offsetInput: unknown,
   limitInput: unknown,
   protectedRoots?: readonly string[],
 ): Promise<Record<string, unknown>> {
-  const { path, roots } = await resolveAllowedTarget(
-    access,
-    rawPath,
-    protectedRoots ?? [],
-    { allowEmpty: false },
-  )
+  const path = await resolveExistingPath(rawPath, protectedRoots ?? [])
   const info = await stat(path)
   if (!info.isFile()) {
     throw new Error(`不是普通文件：${path}`)
@@ -454,7 +461,6 @@ export async function readLocalFile(
   return {
     ok: true,
     filePath: path,
-    ...(access.mode === 'scoped' ? { allowedRoots: roots } : {}),
     encoding: decoded.encoding,
     offset,
     limit,
@@ -481,7 +487,7 @@ interface SearchMatch {
 }
 
 export async function searchLocalFiles(
-  access: AuthoringChatFileAccess,
+  _access: AuthoringChatFileAccess,
   rawPath: string | undefined,
   rawQuery: string | undefined,
   maxResultsInput: unknown,
@@ -502,13 +508,10 @@ export async function searchLocalFiles(
     Math.max(1, requestedResults),
     SEARCH_MAX_RESULTS,
   )
-  const { path, roots } = await resolveAllowedTarget(
-    access,
-    rawPath,
-    protectedRoots ?? [],
-    { allowEmpty: true },
-  )
   const protectedCanonical = await canonicalProtectedRoots(protectedRoots)
+  const path = await resolveExistingPath(rawPath, protectedRoots ?? [], {
+    allowEmpty: true,
+  })
   const needle = query.toLowerCase()
   const matches: SearchMatch[] = []
   let filesVisited = 0
@@ -518,12 +521,6 @@ export async function searchLocalFiles(
   const searchFile = async (filePath: string): Promise<void> => {
     const canonical = await canonicalIfExists(filePath)
     if (canonical === undefined) return
-    if (
-      access.mode === 'scoped' &&
-      !roots.some((root) => isWithin(root, canonical))
-    ) {
-      return
-    }
     if (protectedCanonical.some((root) => isWithin(root, canonical))) return
     const info = await stat(canonical).catch(() => undefined)
     if (info === undefined || !info.isFile()) return
@@ -549,8 +546,7 @@ export async function searchLocalFiles(
         type: 'content',
         path: canonical,
         line: index + 1,
-        text:
-          line.length > 400 ? `${line.slice(0, 400)} … [已截断]` : line,
+        text: line.length > 400 ? `${line.slice(0, 400)} … [已截断]` : line,
       })
       fileMatches += 1
       if (matches.length >= maxResults) {
@@ -584,12 +580,6 @@ export async function searchLocalFiles(
           const canonicalDirectory = await canonicalIfExists(entryPath)
           if (canonicalDirectory === undefined) continue
           if (
-            access.mode === 'scoped' &&
-            !roots.some((root) => isWithin(root, canonicalDirectory))
-          ) {
-            continue
-          }
-          if (
             protectedCanonical.some((root) =>
               isWithin(root, canonicalDirectory),
             )
@@ -615,7 +605,6 @@ export async function searchLocalFiles(
   return {
     ok: true,
     path,
-    ...(access.mode === 'scoped' ? { allowedRoots: roots } : {}),
     query,
     matches: matches.slice(0, maxResults),
     filesVisited,
@@ -631,43 +620,174 @@ export async function searchLocalFiles(
   }
 }
 
-export async function listLocalDirectoriesForPicker(
-  rawPath?: string,
-): Promise<AuthoringLocalDirectoryListing> {
-  const home = (await canonicalIfExists(homedir())) ?? resolve(homedir())
-  const input = (rawPath ?? '').trim()
-  const requested =
-    input.length === 0 ? home : resolve(expandHome(input))
-  const canonical = await canonicalIfExists(requested)
-  if (canonical === undefined) {
-    throw new Error(`文件夹不存在：${requested}`)
+export async function writeLocalFile(
+  access: AuthoringChatFileAccess,
+  rawPath: string | undefined,
+  content: unknown,
+  appendInput: unknown,
+  createParentsInput: unknown,
+  protectedRoots?: readonly string[],
+): Promise<Record<string, unknown>> {
+  requireFullAccess(access)
+  if (typeof content !== 'string') {
+    throw new Error('content 必须是字符串。')
   }
-  const info = await stat(canonical)
-  if (!info.isDirectory()) {
-    throw new Error(`不是文件夹：${canonical}`)
-  }
-  const dirents = await readdir(canonical, { withFileTypes: true }).catch(
-    () => [],
+  const { path, exists } = await resolveWritablePath(
+    rawPath,
+    protectedRoots ?? [],
   )
-  const directories = dirents
-    .filter((dirent) => dirent.isDirectory())
-    .map((dirent) => ({
-      name: dirent.name,
-      path: join(canonical, dirent.name),
-    }))
-    .sort((left, right) =>
-      left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }),
-    )
-    .slice(0, PICKER_MAX_DIRECTORIES)
-  const parentCandidate = dirname(canonical)
-  const parent =
-    comparablePath(parentCandidate) === comparablePath(canonical)
-      ? undefined
-      : parentCandidate
-  return {
-    path: canonical,
-    ...(parent !== undefined ? { parent } : {}),
-    home,
-    directories,
+  if (exists) {
+    const info = await stat(path)
+    if (info.isDirectory()) {
+      throw new Error(`目标路径是文件夹，不能作为文件写入：${path}`)
+    }
   }
+  const append = appendInput === true
+  const createParents = createParentsInput !== false
+  if (!exists) {
+    const parent = dirname(path)
+    if ((await canonicalIfExists(parent)) === undefined) {
+      if (!createParents) {
+        throw new Error(`父目录不存在：${parent}`)
+      }
+      await mkdir(parent, { recursive: true })
+    }
+  }
+  const data = Buffer.from(content, 'utf8')
+  if (append) {
+    await appendFile(path, data)
+  } else {
+    await writeFile(path, data)
+  }
+  return {
+    ok: true,
+    path,
+    bytesWritten: data.length,
+    created: !exists,
+    append,
+  }
+}
+
+export async function editLocalFile(
+  access: AuthoringChatFileAccess,
+  rawPath: string | undefined,
+  oldStringInput: unknown,
+  newStringInput: unknown,
+  replaceAllInput: unknown,
+  protectedRoots?: readonly string[],
+): Promise<Record<string, unknown>> {
+  requireFullAccess(access)
+  if (typeof oldStringInput !== 'string' || oldStringInput.length === 0) {
+    throw new Error('old_string 必须是非空字符串。')
+  }
+  if (typeof newStringInput !== 'string') {
+    throw new Error('new_string 必须是字符串。')
+  }
+  const path = await resolveExistingPath(rawPath, protectedRoots ?? [])
+  const info = await stat(path)
+  if (!info.isFile()) {
+    throw new Error(`不是普通文件：${path}`)
+  }
+  if (info.size > READ_MAX_BYTES) {
+    throw new Error(
+      `文件过大（${(info.size / 1024 / 1024).toFixed(1)} MB），当前仅支持编辑 ${READ_MAX_BYTES / 1024 / 1024} MB 以内的文本文件：${path}`,
+    )
+  }
+  const buffer = await readFile(path)
+  const decoded = decodeText(buffer)
+  if (decoded === undefined) {
+    throw new Error(`二进制文件无法按文本编辑：${path}`)
+  }
+  const oldString = oldStringInput
+  const newString = newStringInput
+  let count = 0
+  let searchFrom = 0
+  while (true) {
+    const found = decoded.text.indexOf(oldString, searchFrom)
+    if (found === -1) break
+    count += 1
+    searchFrom = found + oldString.length
+  }
+  if (count === 0) {
+    throw new Error(`未找到要替换的文本：${path}`)
+  }
+  if (count > 1 && replaceAllInput !== true) {
+    throw new Error(
+      `要替换的文本在文件中出现了 ${count} 次；请提供更多上下文，或设置 replace_all=true。`,
+    )
+  }
+  let nextText: string
+  if (replaceAllInput === true) {
+    nextText = decoded.text.split(oldString).join(newString)
+  } else {
+    const index = decoded.text.indexOf(oldString)
+    nextText =
+      decoded.text.slice(0, index) +
+      newString +
+      decoded.text.slice(index + oldString.length)
+  }
+  await writeFile(path, encodeText(nextText, decoded.encoding, decoded.bom))
+  return {
+    ok: true,
+    path,
+    replacements: replaceAllInput === true ? count : 1,
+  }
+}
+
+export async function createLocalDirectory(
+  access: AuthoringChatFileAccess,
+  rawPath: string | undefined,
+  createParentsInput: unknown,
+  protectedRoots?: readonly string[],
+): Promise<Record<string, unknown>> {
+  requireFullAccess(access)
+  const { path, exists } = await resolveWritablePath(
+    rawPath,
+    protectedRoots ?? [],
+  )
+  if (exists) {
+    const info = await stat(path)
+    if (info.isDirectory()) {
+      return { ok: true, path, created: false }
+    }
+    throw new Error(`同名文件已存在，无法创建文件夹：${path}`)
+  }
+  const createParents = createParentsInput !== false
+  const parent = dirname(path)
+  if (
+    (await canonicalIfExists(parent)) === undefined &&
+    !createParents
+  ) {
+    throw new Error(`父目录不存在：${parent}`)
+  }
+  await mkdir(path, { recursive: createParents })
+  return { ok: true, path, created: true }
+}
+
+export async function deleteLocalPath(
+  access: AuthoringChatFileAccess,
+  rawPath: string | undefined,
+  recursiveInput: unknown,
+  protectedRoots?: readonly string[],
+): Promise<Record<string, unknown>> {
+  requireFullAccess(access)
+  const path = await resolveExistingPath(rawPath, protectedRoots ?? [])
+  await assertSafeToDelete(path, protectedRoots ?? [])
+  const info = await stat(path)
+  if (info.isDirectory()) {
+    if (recursiveInput === true) {
+      await rm(path, { recursive: true, force: false })
+    } else {
+      try {
+        await rmdir(path)
+      } catch {
+        throw new Error(
+          `目录非空；删除非空目录需要设置 recursive=true：${path}`,
+        )
+      }
+    }
+    return { ok: true, path, deleted: true, type: 'directory' }
+  }
+  await unlink(path)
+  return { ok: true, path, deleted: true, type: 'file' }
 }

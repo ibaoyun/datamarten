@@ -240,7 +240,7 @@ export class StandaloneAuthoringChat implements AuthoringChatBridge {
   }
 
   async fileAccess(): Promise<AuthoringChatFileAccess> {
-    return { mode: 'off' }
+    return { mode: 'read' }
   }
 
   async setFileAccess(
@@ -248,10 +248,10 @@ export class StandaloneAuthoringChat implements AuthoringChatBridge {
     access: AuthoringChatFileAccess,
   ): Promise<AuthoringChatFileAccess> {
     this.requireSession(sessionId)
-    if (access.mode !== 'off') {
-      throw new Error('本地文件读取权限仅在 Harness 桌面版的 AI 对话中可用。')
+    if (access.mode === 'full') {
+      throw new Error('完全控制文件权限仅在 Harness 桌面版的 AI 对话中可用。')
     }
-    return { mode: 'off' }
+    return { mode: 'read' }
   }
 
   poll(sessionId: string, afterSeq: number): AuthoringChatEvent[] {
