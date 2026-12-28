@@ -1503,6 +1503,17 @@ class _EditorPageState extends State<EditorPage> {
     unawaited(_rememberActivePartition(partitionId));
   }
 
+  String get _activeTaskPartitionId {
+    if (_partitions.any((partition) => partition.id == _taskPartitionFilter)) {
+      return _taskPartitionFilter;
+    }
+    if (_partitions.isEmpty ||
+        _partitions.any((partition) => partition.id == 'default')) {
+      return 'default';
+    }
+    return _partitions.first.id;
+  }
+
   Future<void> _rememberActivePartition(String partitionId) async {
     final api = _api;
     if (api == null) return;
@@ -2507,7 +2518,7 @@ class _EditorPageState extends State<EditorPage> {
               .toList()
         : preview.warnings;
     final nameController = TextEditingController(text: '$sourceName 导入');
-    String partitionId = 'default';
+    String partitionId = _activeTaskPartitionId;
     String? updateTaskId;
     var overwriteResources = false;
     final resourceLabels = <String>[
@@ -2851,7 +2862,8 @@ class _EditorPageState extends State<EditorPage> {
     int componentCount = 0,
   }) async {
     final nameController = TextEditingController(text: preview.taskName);
-    String partitionId = existing?.partitionId ?? 'default';
+    String partitionId =
+        existing?.partitionId ?? _activeTaskPartitionId;
     var includeTableData = existing == null;
     var overwriteResources = false;
     final resourceLabels = <String>[
