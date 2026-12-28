@@ -229,6 +229,39 @@ describe('workflow API', () => {
     expect(last.body.error.code).toBe('last-workflow')
   })
 
+  it('remembers and validates the active partition selection', async () => {
+    const initial = await api('/v1/ui-state')
+    expect(initial.status).toBe(200)
+    expect(initial.body.activePartitionId).toBe('default')
+
+    const created = await api('/v1/partitions', {
+      method: 'POST',
+      body: JSON.stringify({ name: '工作' }),
+    })
+    expect(created.status).toBe(201)
+    const partitionId = created.body.partition.id as string
+
+    const selected = await api('/v1/ui-state', {
+      method: 'PUT',
+      body: JSON.stringify({ activePartitionId: partitionId }),
+    })
+    expect(selected.status).toBe(200)
+    expect(selected.body.activePartitionId).toBe(partitionId)
+    expect((await api('/v1/ui-state')).body.activePartitionId).toBe(
+      partitionId,
+    )
+
+    const missing = await api('/v1/ui-state', {
+      method: 'PUT',
+      body: JSON.stringify({ activePartitionId: 'missing' }),
+    })
+    expect(missing.status).toBe(404)
+    expect(missing.body.error.code).toBe('partition-not-found')
+
+    await api(`/v1/partitions/${partitionId}`, { method: 'DELETE' })
+    expect((await api('/v1/ui-state')).body.activePartitionId).toBe('default')
+  })
+
   it('streams authoring chat events over SSE', async () => {
     const { taskId, workflowId } = await createTask()
     const created = await api(`/v1/tasks/${taskId}/authoring/chat/sessions`, {

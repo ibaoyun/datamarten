@@ -2044,6 +2044,25 @@ async function route(
     throw new HttpError(404, 'not found')
   }
 
+  if (parts[1] === 'ui-state' && parts.length === 2) {
+    if (method === 'GET') {
+      sendJson(response, 200, {
+        ok: true,
+        activePartitionId: await service.getActivePartitionId(),
+      })
+      return
+    }
+    if (method === 'PUT' || method === 'POST') {
+      const body = asObjectOrEmpty(await readJson(request))
+      const activePartitionId = await service.setActivePartitionId(
+        requireString(body, 'activePartitionId'),
+      )
+      sendJson(response, 200, { ok: true, activePartitionId })
+      return
+    }
+    throw new HttpError(405, 'method not allowed')
+  }
+
   if (parts[1] === 'settings' && parts[2] === 'task' && parts.length === 3) {
     if (method === 'GET') {
       const settings = await service.getGlobalTaskSettings()

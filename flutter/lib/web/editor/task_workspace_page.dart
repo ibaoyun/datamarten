@@ -92,6 +92,15 @@ class _TaskWorkspacePageState extends State<TaskWorkspacePage> {
   late String _partitionFilter = widget.initialPartition;
 
   @override
+  void didUpdateWidget(covariant TaskWorkspacePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialPartition != oldWidget.initialPartition &&
+        widget.initialPartition != _partitionFilter) {
+      _partitionFilter = widget.initialPartition;
+    }
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
     super.dispose();

@@ -58,6 +58,7 @@ import {
   CoreEndpointStore,
   FileTaskDocumentStore,
   FileTaskMemoryStore,
+  FileUiStateStore,
   FileWebApiStore,
   resolveDataMartenPaths,
   resolveTaskDirectory,
@@ -733,6 +734,7 @@ async function createHostRuntime(
     settings: new FileGlobalTaskSettingsStore(
       join(dataDir, 'global-task-settings.json'),
     ),
+    uiState: new FileUiStateStore(join(dataDir, 'ui-state.json')),
     tables: new TaskTableProvider(dataDir, { resolveTaskDir }),
     taskMemories: taskMemoryStore,
     webApis: webApiService,

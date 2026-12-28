@@ -603,6 +603,17 @@ class _EditorPageState extends State<EditorPage> {
     try {
       _tasks = await api.listTasks();
       _partitions = await api.listPartitions();
+      var savedPartition = _taskPartitionFilter;
+      try {
+        savedPartition = await api.getActivePartitionId();
+      } catch (_) {
+        // Fall back to the current in-memory selection.
+      }
+      _taskPartitionFilter = _partitions.any(
+        (partition) => partition.id == savedPartition,
+      )
+          ? savedPartition
+          : 'default';
       _capabilities = await api.listCapabilities();
       final initialTaskId = widget.initialTaskId;
       if (initialTaskId != null && initialTaskId.isNotEmpty) {
@@ -1468,9 +1479,37 @@ class _EditorPageState extends State<EditorPage> {
     if (api == null) return;
     try {
       final partitions = await api.listPartitions();
-      if (mounted) setState(() => _partitions = partitions);
+      if (!mounted) return;
+      final current = _taskPartitionFilter;
+      final next = partitions.any((partition) => partition.id == current)
+          ? current
+          : partitions.any((partition) => partition.id == 'default')
+              ? 'default'
+              : partitions.isEmpty
+                  ? 'default'
+                  : partitions.first.id;
+      setState(() {
+        _partitions = partitions;
+        _taskPartitionFilter = next;
+      });
+      if (next != current) unawaited(_rememberActivePartition(next));
     } catch (_) {
       // Keep the current partition list.
+    }
+  }
+
+  void _handlePartitionChanged(String partitionId) {
+    _taskPartitionFilter = partitionId;
+    unawaited(_rememberActivePartition(partitionId));
+  }
+
+  Future<void> _rememberActivePartition(String partitionId) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      await api.setActivePartitionId(partitionId);
+    } catch (_) {
+      // Losing the remembered partition must not block task management.
     }
   }
 
@@ -4941,7 +4980,7 @@ class _EditorPageState extends State<EditorPage> {
           initialQuery: _taskQuery,
           initialPartition: _taskPartitionFilter,
           onQueryChanged: (value) => _taskQuery = value,
-          onPartitionChanged: (value) => _taskPartitionFilter = value,
+          onPartitionChanged: _handlePartitionChanged,
           busy: _busy,
           onRefresh: _boot,
           onOpenDataDirectory: () => unawaited(_openDataDirectory()),

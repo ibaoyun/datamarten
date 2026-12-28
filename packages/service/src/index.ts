@@ -473,6 +473,17 @@ export interface GlobalTaskSettingsStore {
   write(settings: GlobalTaskSettings): Promise<void>
 }
 
+/** Lightweight editor state persisted per DataMarten runtime. */
+export interface UiState {
+  /** Partition filter selected on the task workspace. */
+  activePartitionId?: string
+}
+
+export interface UiStateStore {
+  read(): Promise<UiState | undefined>
+  write(state: UiState): Promise<void>
+}
+
 export interface WorkflowServiceOptions {
   store: TaskDocumentStore
   capabilities: CapabilitySource
@@ -486,6 +497,8 @@ export interface WorkflowServiceOptions {
   partitions?: PartitionStore
   /** Global task settings; defaults to an in-memory store. */
   settings?: GlobalTaskSettingsStore
+  /** Editor UI state such as the last active partition. */
+  uiState?: UiStateStore
   /** Read-only task dataset tables for the editor. */
   tables?: TaskTableProvider
   /** Per-task long-lived memory cleared when the owning task is deleted. */
@@ -597,6 +610,8 @@ export class WorkflowService {
   private readonly partitions: PartitionStore
   private readonly settingsStore: GlobalTaskSettingsStore
   private globalSettings: GlobalTaskSettings | undefined
+  private readonly uiStateStore: UiStateStore
+  private uiState: UiState | undefined
   private readonly tables: TaskTableProvider | undefined
   private readonly taskMemories: TaskMemoryStore | undefined
   private readonly webApis: WebApiService | undefined
@@ -630,6 +645,7 @@ export class WorkflowService {
       options.taskRunStates ?? new MemoryTaskRunStateStore()
     this.partitions = options.partitions ?? new MemoryPartitionStore()
     this.settingsStore = options.settings ?? new MemoryGlobalTaskSettingsStore()
+    this.uiStateStore = options.uiState ?? new MemoryUiStateStore()
     this.tables = options.tables
     this.taskMemories = options.taskMemories
     this.webApis = options.webApis
@@ -684,6 +700,56 @@ export class WorkflowService {
       type: 'task.settings.changed',
       payload: { scope: 'global-browser' },
     })
+    return next
+  }
+
+  /** Last partition selected on the task workspace; falls back to default when missing/deleted. */
+  async getActivePartitionId(): Promise<string> {
+    const stored = (await this.getUiState()).activePartitionId?.trim() ?? ''
+    if (stored.length === 0 || stored === DEFAULT_PARTITION.id) {
+      return DEFAULT_PARTITION.id
+    }
+    const partitions = await this.listPartitions()
+    if (partitions.some((partition) => partition.id === stored)) {
+      return stored
+    }
+    return DEFAULT_PARTITION.id
+  }
+
+  /** Persist the task workspace's active partition for future visits. */
+  async setActivePartitionId(partitionId: string): Promise<string> {
+    const normalized = partitionId.trim()
+    if (normalized.length === 0) {
+      throw new WorkflowServiceError(
+        'invalid-partition',
+        'partition id must not be empty',
+      )
+    }
+    if (normalized !== DEFAULT_PARTITION.id) {
+      const partitions = await this.listPartitions()
+      if (!partitions.some((partition) => partition.id === normalized)) {
+        throw new WorkflowServiceError(
+          'partition-not-found',
+          `partition "${normalized}" does not exist`,
+        )
+      }
+    }
+    await this.updateUiState({ activePartitionId: normalized })
+    return normalized
+  }
+
+  private async getUiState(): Promise<UiState> {
+    if (this.uiState !== undefined) return this.uiState
+    const stored = await this.uiStateStore.read().catch(() => undefined)
+    this.uiState = normalizeUiState(stored)
+    return this.uiState
+  }
+
+  private async updateUiState(input: Partial<UiState>): Promise<UiState> {
+    const current = await this.getUiState()
+    const next = normalizeUiState({ ...current, ...input })
+    this.uiState = next
+    await this.uiStateStore.write(next)
     return next
   }
 
@@ -2616,6 +2682,9 @@ export class WorkflowService {
       })
     }
     await this.partitions.write(next)
+    if ((await this.getUiState()).activePartitionId === partitionId) {
+      await this.updateUiState({ activePartitionId: DEFAULT_PARTITION.id })
+    }
     if (this.dataDir !== undefined) {
       await removePartitionDirectory(this.dataDir, current.name)
     }
@@ -5193,6 +5262,26 @@ class MemoryGlobalTaskSettingsStore implements GlobalTaskSettingsStore {
 
   async write(settings: GlobalTaskSettings): Promise<void> {
     this.value = settings
+  }
+}
+
+function normalizeUiState(input: Partial<UiState> | undefined): UiState {
+  const activePartitionId =
+    typeof input?.activePartitionId === 'string'
+      ? input.activePartitionId.trim()
+      : ''
+  return activePartitionId.length > 0 ? { activePartitionId } : {}
+}
+
+class MemoryUiStateStore implements UiStateStore {
+  private value: UiState | undefined
+
+  async read(): Promise<UiState | undefined> {
+    return this.value
+  }
+
+  async write(state: UiState): Promise<void> {
+    this.value = state
   }
 }
 

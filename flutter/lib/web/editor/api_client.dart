@@ -1346,6 +1346,22 @@ class DataMartenApi {
         : <PartitionSummary>[];
   }
 
+  Future<String> getActivePartitionId() async {
+    final data = await _send('GET', '/v1/ui-state');
+    final value = data['activePartitionId'];
+    return value is String && value.isNotEmpty ? value : 'default';
+  }
+
+  Future<String> setActivePartitionId(String partitionId) async {
+    final data = await _send(
+      'PUT',
+      '/v1/ui-state',
+      body: <String, dynamic>{'activePartitionId': partitionId},
+    );
+    final value = data['activePartitionId'];
+    return value is String && value.isNotEmpty ? value : 'default';
+  }
+
   Future<PartitionSummary> createPartition(
     String name, {
     String? description,
