@@ -11,6 +11,7 @@ import 'api_client.dart';
 import 'authoring_markdown.dart';
 import 'models.dart';
 import 'node_mentions.dart';
+import 'platform_bridge.dart';
 
 @JS('document.execCommand')
 external bool _execCommand(String command);
@@ -187,6 +188,8 @@ class _AuthoringChatPanelState extends State<AuthoringChatPanel> {
   bool _autoApply = true;
   List<ModelOptionModel> _models = const [];
   Map<String, dynamic>? _modelSelection;
+  String _fileAccessMode = 'off';
+  List<String> _fileAccessRoots = const [];
 
   @override
   void initState() {
@@ -453,7 +456,10 @@ class _AuthoringChatPanelState extends State<AuthoringChatPanel> {
         });
         _beginPolling();
         final modelSession = _sessionId;
-        if (modelSession != null) unawaited(_loadModelState(modelSession));
+        if (modelSession != null) {
+          unawaited(_loadModelState(modelSession));
+          unawaited(_loadFileAccessState(modelSession));
+        }
         return;
       } catch (_) {
         _clearStoredSession();
@@ -474,7 +480,10 @@ class _AuthoringChatPanelState extends State<AuthoringChatPanel> {
       widget.onSessionReady?.call(sessionId);
       _beginPolling();
       final modelSession = _sessionId;
-      if (modelSession != null) unawaited(_loadModelState(modelSession));
+      if (modelSession != null) {
+        unawaited(_loadModelState(modelSession));
+        unawaited(_loadFileAccessState(modelSession));
+      }
     } on ApiException catch (error) {
       if (mounted) {
         setState(() {
@@ -509,6 +518,8 @@ class _AuthoringChatPanelState extends State<AuthoringChatPanel> {
       _statusText = 'AI 正在规划…';
       _toolNames.clear();
       _error = null;
+      _fileAccessMode = 'off';
+      _fileAccessRoots = const [];
     });
     try {
       if (previous != null) {
@@ -530,7 +541,10 @@ class _AuthoringChatPanelState extends State<AuthoringChatPanel> {
       widget.onSessionReady?.call(sessionId);
       _beginPolling();
       final modelSession = _sessionId;
-      if (modelSession != null) unawaited(_loadModelState(modelSession));
+      if (modelSession != null) {
+        unawaited(_loadModelState(modelSession));
+        unawaited(_loadFileAccessState(modelSession));
+      }
     } on ApiException catch (error) {
       if (mounted) {
         setState(() {
@@ -593,6 +607,10 @@ class _AuthoringChatPanelState extends State<AuthoringChatPanel> {
 
   void _applyEvent(Map<String, dynamic> event) {
     final type = event['type'];
+    if (type == 'file_access') {
+      _applyFileAccess(event['fileAccess']);
+      return;
+    }
     if (type == 'message') {
       final text = event['text'];
       if (text is! String || text.trim().isEmpty) return;
@@ -902,6 +920,87 @@ class _AuthoringChatPanelState extends State<AuthoringChatPanel> {
     } catch (_) {
       // Model selection is optional; keep the default.
     }
+  }
+
+  void _applyFileAccess(Object? raw) {
+    if (raw is! Map) {
+      _fileAccessMode = 'off';
+      _fileAccessRoots = const [];
+      return;
+    }
+    final mode = raw['mode']?.toString();
+    if (mode == 'all') {
+      _fileAccessMode = 'all';
+      _fileAccessRoots = const [];
+      return;
+    }
+    if (mode == 'scoped') {
+      final roots = raw['roots'];
+      _fileAccessMode = 'scoped';
+      _fileAccessRoots = roots is List
+          ? roots.whereType<String>().toList(growable: false)
+          : const [];
+      return;
+    }
+    _fileAccessMode = 'off';
+    _fileAccessRoots = const [];
+  }
+
+  Future<void> _loadFileAccessState(String sessionId) async {
+    try {
+      final access = await widget.api.getAuthoringChatFileAccess(
+        widget.taskId,
+        sessionId,
+      );
+      if (!mounted || _sessionId != sessionId) return;
+      setState(() => _applyFileAccess(access));
+    } catch (_) {
+      // File access defaults to off when unavailable.
+    }
+  }
+
+  String get _fileAccessShortLabel {
+    switch (_fileAccessMode) {
+      case 'all':
+        return '全盘';
+      case 'scoped':
+        return '${_fileAccessRoots.length} 目录';
+      default:
+        return '关闭';
+    }
+  }
+
+  String get _fileAccessTooltip {
+    if (_fileAccessMode == 'all') {
+      return '本地文件读取权限：整台电脑（仅只读）';
+    }
+    if (_fileAccessMode == 'scoped' && _fileAccessRoots.isNotEmpty) {
+      return '本地文件读取权限：仅允许以下文件夹（只读）\n'
+          '${_fileAccessRoots.join('\n')}';
+    }
+    return '本地文件读取权限：关闭（AI 不能读取本地文件）';
+  }
+
+  Future<void> _pickFileAccess() async {
+    final sessionId = _sessionId;
+    if (sessionId == null || _starting) return;
+    final updated = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => _FileAccessDialog(
+        initialMode: _fileAccessMode,
+        initialRoots: _fileAccessRoots,
+        browseDirectories: (path) => widget.api
+            .listAuthoringLocalDirectories(widget.taskId, path: path),
+        onSave: (mode, roots) => widget.api.setAuthoringChatFileAccess(
+          widget.taskId,
+          sessionId,
+          mode: mode,
+          roots: roots,
+        ),
+      ),
+    );
+    if (updated == null || !mounted) return;
+    setState(() => _applyFileAccess(updated));
   }
 
   ModelOptionModel? get _currentModel {
@@ -2432,6 +2531,51 @@ class _AuthoringChatPanelState extends State<AuthoringChatPanel> {
                   onPressed: _sending || _starting ? null : _pickAttachments,
                   icon: const Icon(Icons.add, size: 18),
                 ),
+                Tooltip(
+                  message: _fileAccessTooltip,
+                  child: InkWell(
+                    onTap: _starting || _sessionId == null
+                        ? null
+                        : _pickFileAccess,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _fileAccessMode == 'off'
+                            ? Colors.white10
+                            : const Color(0x263FB950),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _fileAccessMode == 'off'
+                                ? Icons.folder_off_outlined
+                                : Icons.folder_shared_outlined,
+                            size: 11,
+                            color: _fileAccessMode == 'off'
+                                ? Colors.white54
+                                : const Color(0xFF7EE787),
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            '文件：$_fileAccessShortLabel',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: _fileAccessMode == 'off'
+                                  ? Colors.white54
+                                  : const Color(0xFF7EE787),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
                 const Spacer(),
                 InkWell(
                   onTap: _sending || _starting ? null : _pickChatModel,
@@ -2514,6 +2658,482 @@ class _AuthoringChatPanelState extends State<AuthoringChatPanel> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _FileAccessDialog extends StatefulWidget {
+  const _FileAccessDialog({
+    required this.initialMode,
+    required this.initialRoots,
+    required this.browseDirectories,
+    required this.onSave,
+  });
+
+  final String initialMode;
+  final List<String> initialRoots;
+  final Future<Map<String, dynamic>> Function(String? path) browseDirectories;
+  final Future<Map<String, dynamic>> Function(String mode, List<String> roots)
+  onSave;
+
+  @override
+  State<_FileAccessDialog> createState() => _FileAccessDialogState();
+}
+
+class _FileAccessDialogState extends State<_FileAccessDialog> {
+  late String _mode;
+  late List<String> _roots;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _mode = widget.initialMode == 'scoped' || widget.initialMode == 'all'
+        ? widget.initialMode
+        : 'off';
+    _roots = List<String>.of(widget.initialRoots);
+  }
+
+  Future<void> _addRoot() async {
+    String? selected;
+    var bridgeAvailable = false;
+    try {
+      final bridge = EditorPlatformBridge.instance;
+      bridgeAvailable = await bridge.ensureInitialized();
+      if (bridgeAvailable) {
+        selected = await bridge.pickDirectory(
+          initialPath: _roots.isEmpty ? null : _roots.last,
+        );
+      }
+    } catch (_) {
+      bridgeAvailable = false;
+      selected = null;
+    }
+    if (bridgeAvailable) {
+      if (selected == null || selected.trim().isEmpty) return;
+    } else {
+      if (!mounted) return;
+      final fallback = await showDialog<String>(
+        context: context,
+        builder: (context) => _DirectoryPickerDialog(
+          browse: widget.browseDirectories,
+        ),
+      );
+      if (fallback == null || fallback.trim().isEmpty || !mounted) return;
+      selected = fallback;
+    }
+    final path = selected.trim();
+    if (_roots.any((root) => root.toLowerCase() == path.toLowerCase())) {
+      return;
+    }
+    setState(() {
+      _roots = [..._roots, path];
+      _error = null;
+    });
+  }
+
+  Future<void> _save() async {
+    final mode = _mode;
+    final roots = mode == 'scoped'
+        ? _roots
+              .map((root) => root.trim())
+              .where((root) => root.isNotEmpty)
+              .toList()
+        : <String>[];
+    if (mode == 'scoped' && roots.isEmpty) {
+      setState(() => _error = '请至少选择一个要授权读取的文件夹。');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final updated = await widget.onSave(mode, roots);
+      if (!mounted) return;
+      Navigator.of(context).pop(updated);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = error is ApiException ? error.message : error.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('本地文件读取权限'),
+      content: SizedBox(
+        width: 540,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                '控制 AI 在本对话中可读取的本地文件范围。AI 只能以只读方式读取文本文件，不能修改、删除或执行文件。',
+                style: TextStyle(fontSize: 11, height: 1.5),
+              ),
+              const SizedBox(height: 8),
+              RadioListTile<String>(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: 'off',
+                groupValue: _mode,
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _mode = value ?? 'off'),
+                title: const Text('关闭', style: TextStyle(fontSize: 12)),
+                subtitle: const Text(
+                  'AI 不能读取本地文件。',
+                  style: TextStyle(fontSize: 10),
+                ),
+              ),
+              RadioListTile<String>(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: 'scoped',
+                groupValue: _mode,
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _mode = value ?? 'scoped'),
+                title: const Text(
+                  '仅指定文件夹（只读）',
+                  style: TextStyle(fontSize: 12),
+                ),
+                subtitle: const Text(
+                  'AI 只能读取下面列出的文件夹及其子文件夹中的文本文件。',
+                  style: TextStyle(fontSize: 10),
+                ),
+              ),
+              RadioListTile<String>(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: 'all',
+                groupValue: _mode,
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _mode = value ?? 'all'),
+                title: const Text(
+                  '整台电脑（只读）',
+                  style: TextStyle(fontSize: 12),
+                ),
+                subtitle: const Text(
+                  'AI 可以读取本机任意文本文件，但不能修改、删除或执行文件。',
+                  style: TextStyle(fontSize: 10),
+                ),
+              ),
+              if (_mode == 'scoped') ...[
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    const Text(
+                      '已授权文件夹',
+                      style: TextStyle(fontSize: 11, color: Colors.white70),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: _saving ? null : _addRoot,
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text(
+                        '选择文件夹…',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_roots.isEmpty)
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.white10,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      '尚未选择文件夹。点击“选择文件夹…”添加 AI 可读取的目录。',
+                      style: TextStyle(fontSize: 11, color: Colors.white54),
+                    ),
+                  )
+                else
+                  for (final root in _roots)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 4),
+                      padding: const EdgeInsets.fromLTRB(8, 4, 2, 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white10,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.folder_outlined,
+                            size: 15,
+                            color: Colors.white60,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              root,
+                              style: const TextStyle(fontSize: 11),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: '移除',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _saving
+                                ? null
+                                : () => setState(
+                                    () => _roots = [
+                                      for (final item in _roots)
+                                        if (item != root) item,
+                                    ],
+                                  ),
+                            icon: const Icon(Icons.close, size: 14),
+                          ),
+                        ],
+                      ),
+                    ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _error!,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFFF85149),
+                  ),
+                ),
+              ],
+              if (_saving) ...[
+                const SizedBox(height: 8),
+                const LinearProgressIndicator(minHeight: 2),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DirectoryPickerDialog extends StatefulWidget {
+  const _DirectoryPickerDialog({required this.browse});
+
+  final Future<Map<String, dynamic>> Function(String? path) browse;
+
+  @override
+  State<_DirectoryPickerDialog> createState() => _DirectoryPickerDialogState();
+}
+
+class _DirectoryPickerDialogState extends State<_DirectoryPickerDialog> {
+  final TextEditingController _pathInput = TextEditingController();
+  bool _loading = true;
+  String? _error;
+  String _path = '';
+  String? _parent;
+  String? _home;
+  List<Map<String, dynamic>> _directories = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load(null));
+  }
+
+  @override
+  void dispose() {
+    _pathInput.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load(String? path) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final data = await widget.browse(path);
+      if (!mounted) return;
+      final rawDirectories = data['directories'];
+      setState(() {
+        _path = data['path']?.toString() ?? '';
+        _parent = data['parent']?.toString();
+        _home = data['home']?.toString();
+        _pathInput.text = _path;
+        _directories = rawDirectories is List
+            ? rawDirectories
+                  .whereType<Map>()
+                  .map((item) => Map<String, dynamic>.from(item))
+                  .toList()
+            : const [];
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = error is ApiException ? error.message : error.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('选择文件夹'),
+      content: SizedBox(
+        width: 560,
+        height: 460,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  tooltip: '上一级',
+                  onPressed: _loading || _parent == null
+                      ? null
+                      : () => _load(_parent),
+                  icon: const Icon(Icons.arrow_upward, size: 18),
+                ),
+                IconButton(
+                  tooltip: '主目录',
+                  onPressed: _loading || _home == null
+                      ? null
+                      : () => _load(_home),
+                  icon: const Icon(Icons.home_outlined, size: 18),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: TextField(
+                    controller: _pathInput,
+                    enabled: !_loading,
+                    style: const TextStyle(fontSize: 11),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: '输入文件夹路径后回车',
+                      hintStyle: TextStyle(fontSize: 11),
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
+                    ),
+                    onSubmitted: (value) {
+                      final trimmed = value.trim();
+                      if (trimmed.isNotEmpty) unawaited(_load(trimmed));
+                    },
+                  ),
+                ),
+                IconButton(
+                  tooltip: '打开路径',
+                  onPressed: _loading
+                      ? null
+                      : () {
+                          final trimmed = _pathInput.text.trim();
+                          if (trimmed.isNotEmpty) unawaited(_load(trimmed));
+                        },
+                  icon: const Icon(Icons.arrow_forward, size: 18),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SelectableText(
+              _path,
+              style: const TextStyle(fontSize: 10, color: Colors.white54),
+              maxLines: 2,
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  _error!,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFFF85149),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: _loading
+                  ? const Center(
+                      child: SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
+                  : _directories.isEmpty
+                  ? const Center(
+                      child: Text(
+                        '没有子文件夹',
+                        style: TextStyle(fontSize: 11, color: Colors.white38),
+                      ),
+                    )
+                  : ListView(
+                      children: [
+                        for (final entry in _directories)
+                          ListTile(
+                            dense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                            ),
+                            leading: const Icon(
+                              Icons.folder_outlined,
+                              size: 18,
+                              color: Color(0xFFE3B341),
+                            ),
+                            title: Text(
+                              entry['name']?.toString() ?? '',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            subtitle: Text(
+                              entry['path']?.toString() ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 9),
+                            ),
+                            onTap: () {
+                              final path = entry['path']?.toString();
+                              if (path != null && path.isNotEmpty) {
+                                unawaited(_load(path));
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _loading || _path.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(_path),
+          child: const Text('选择当前文件夹'),
+        ),
+      ],
     );
   }
 }

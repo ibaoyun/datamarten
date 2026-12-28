@@ -31,8 +31,11 @@ export type {
   AuthoringChatBridge,
   AuthoringChatContext,
   AuthoringChatEvent,
+  AuthoringChatFileAccess,
   AuthoringChatModelSelection,
   AuthoringChatSessionInfo,
+  AuthoringLocalDirectoryEntry,
+  AuthoringLocalDirectoryListing,
 } from './authoring_chat.ts'
 export { nodeMentionPromptSection } from './authoring_chat.ts'
 export type { ModelCatalog, ModelOption } from './model_catalog.ts'

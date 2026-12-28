@@ -45,6 +45,26 @@ export interface AuthoringChatModelSelection {
   reasoningEffort?: string
 }
 
+/** Local-file read scope granted to one authoring chat session. */
+export type AuthoringChatFileAccess =
+  | { mode: 'off' }
+  | { mode: 'scoped'; roots: string[] }
+  | { mode: 'all' }
+
+/** One directory offered by the in-app folder picker. */
+export interface AuthoringLocalDirectoryEntry {
+  name: string
+  path: string
+}
+
+/** One page of the in-app folder picker. */
+export interface AuthoringLocalDirectoryListing {
+  path: string
+  parent?: string
+  home: string
+  directories: AuthoringLocalDirectoryEntry[]
+}
+
 export interface AuthoringChatBridge {
   create(
     taskId: string,
@@ -76,6 +96,17 @@ export interface AuthoringChatBridge {
     sessionId: string,
     selection: AuthoringChatModelSelection,
   ): Promise<AuthoringChatModelSelection>
+  /** Current local-file read permission for one chat session. */
+  fileAccess?(sessionId: string): Promise<AuthoringChatFileAccess>
+  /** Replace the session's local-file read scope. */
+  setFileAccess?(
+    sessionId: string,
+    access: AuthoringChatFileAccess,
+  ): Promise<AuthoringChatFileAccess>
+  /** List child directories for the in-app folder picker. */
+  listLocalDirectories?(
+    path?: string,
+  ): Promise<AuthoringLocalDirectoryListing>
 }
 
 const NODE_MENTION_LINK_PATTERN = /\[([^\]\r\n]+)\]\((\$[^)\s]+)\)/gu

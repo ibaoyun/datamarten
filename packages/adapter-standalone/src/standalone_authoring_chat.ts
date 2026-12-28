@@ -11,6 +11,7 @@ import {
   type AuthoringChatBridge,
   type AuthoringChatContext,
   type AuthoringChatEvent,
+  type AuthoringChatFileAccess,
   type AuthoringChatModelSelection,
   type AuthoringChatSessionInfo,
 } from './authoring_chat.ts'
@@ -236,6 +237,21 @@ export class StandaloneAuthoringChat implements AuthoringChatBridge {
         : {}),
     }
     return session.selection
+  }
+
+  async fileAccess(): Promise<AuthoringChatFileAccess> {
+    return { mode: 'off' }
+  }
+
+  async setFileAccess(
+    sessionId: string,
+    access: AuthoringChatFileAccess,
+  ): Promise<AuthoringChatFileAccess> {
+    this.requireSession(sessionId)
+    if (access.mode !== 'off') {
+      throw new Error('本地文件读取权限仅在 Harness 桌面版的 AI 对话中可用。')
+    }
+    return { mode: 'off' }
   }
 
   poll(sessionId: string, afterSeq: number): AuthoringChatEvent[] {

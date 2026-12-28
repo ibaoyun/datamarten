@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import type {
   BrowserSessionManager,
   ComponentManager,
@@ -21,8 +21,10 @@ import {
   type AuthoringChatBridge,
   type AuthoringChatContext,
   type AuthoringChatEvent,
+  type AuthoringChatFileAccess,
   type AuthoringChatModelSelection,
   type AuthoringChatSessionInfo,
+  type AuthoringLocalDirectoryListing,
 } from '@datamarten/adapter-standalone'
 import type {
   McpService,
@@ -60,6 +62,19 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import { inspectUrlFields } from './inspect_url.ts'
+import {
+  defaultFileAccess,
+  listLocalDirectoriesForPicker,
+  listLocalFiles,
+  LOCAL_FILE_LIST_TOOL_NAME,
+  LOCAL_FILE_READ_TOOL_NAME,
+  LOCAL_FILE_SEARCH_TOOL_NAME,
+  LOCAL_FILE_TOOL_NAMES,
+  normalizeFileAccess,
+  readLocalFile,
+  searchLocalFiles,
+  validateLocalFileAccess,
+} from './local_file_access.ts'
 import {
   findNodesByParamRef,
   getNodeDetail,
@@ -110,6 +125,28 @@ interface PlannerTokenUsage {
 
 function emptyPlannerUsage(): PlannerTokenUsage {
   return { inputTokens: 0, outputTokens: 0 }
+}
+
+function cloneFileAccess(
+  access: AuthoringChatFileAccess,
+): AuthoringChatFileAccess {
+  return access.mode === 'scoped'
+    ? { mode: 'scoped', roots: [...access.roots] }
+    : { mode: access.mode }
+}
+
+function describeFileAccess(access: AuthoringChatFileAccess): string {
+  if (access.mode === 'off') {
+    return '本地文件读取权限：未开启（禁止读取本地文件）。'
+  }
+  if (access.mode === 'all') {
+    return '本地文件读取权限：已开启（整台电脑，仅只读）。只能通过 dm_chat_* 文件工具读取文本文件；禁止写入、修改、删除或执行任何文件。'
+  }
+  return (
+    '本地文件读取权限：已开启（仅限以下目录，只读）：' +
+    `${access.roots.join('；')}。只能通过 dm_chat_* 文件工具读取这些目录内的文本文件；` +
+    '禁止读取范围外路径，禁止写入、修改、删除或执行任何文件。'
+  )
 }
 
 type AuthoringRunStage = 'understand' | 'gather' | 'plan' | 'apply'
@@ -193,6 +230,8 @@ interface ChatSession {
   toolCallsThisTurn: number
   stopRequested?: boolean | undefined
   autoApply: boolean
+  /** Local-file read scope granted by the user for this chat session. */
+  fileAccess: AuthoringChatFileAccess
   /** Whether the latest user request explicitly mentions custom components. */
   userRequestedComponent?: boolean | undefined
   runState: AuthoringRunState
@@ -261,6 +300,7 @@ interface PersistedSession {
   autoApply?: boolean
   runState?: AuthoringRunState
   loadedResourceGroups?: string[]
+  fileAccess?: AuthoringChatFileAccess
 }
 
 type ChatEventInput = { type: string } & Record<string, unknown>
@@ -1163,10 +1203,13 @@ function compactTableRow(
 const AUTHORING_SYSTEM_INSTRUCTIONS =
       `你是 DataMarten 流程编排助手。\n` +
       '只能使用 dm_chat_* 工具。禁止调用 cua_run_code、cua、pwsh、read、grep、skill、web_fetch 或任何宿主代码/文件/桌面工具；' +
-      '不要读取宿主文件、任务 JSON、session 日志或应用源码。即使工具列表中出现宿主工具，也必须忽略它们。\n' +
+      '禁止读取 DataMarten 内部宿主文件、任务 JSON、session 日志或应用源码。即使工具列表中出现宿主工具，也必须忽略它们。' +
+      '本地文件读取：仅当本轮上下文说明本地文件读取权限已开启时，才可以使用 dm_chat_list_local_files、dm_chat_search_local_files、' +
+      'dm_chat_read_local_file 读取用户授权范围内的本地文本文件；这些工具只读，禁止写入、修改、删除或执行文件，' +
+      '不得读取授权范围外的路径。用户要求读取授权范围内的文件时积极使用这些工具，而不是要求用户手工粘贴内容。\n' +
       '用户提到“这个节点/选中节点”时，指上面的选中节点；未选中时先确认目标。\n' +
-      '回复用户时只描述用户能理解的能力、配置、行为和结果。禁止在回复中输出源码路径、文件名、行号、包名、函数名、' +
-      'git 路径、内部 typeKey 或代码片段位置（例如 packages/...:308）。需要引用能力时使用界面中的中文名称，' +
+      '回复用户时只描述用户能理解的能力、配置、行为和结果。禁止在回复中输出 DataMarten 内部源码路径、文件名、行号、包名、函数名、' +
+      'git 路径、内部 typeKey 或代码片段位置（例如 packages/...:308）；用户授权读取的本地文件路径除外。需要引用能力时使用界面中的中文名称，' +
       '如“PW HTTP 请求”“读取单条记录”“重置游标”。内部实现分析只用于你自己判断，不要贴给用户。\n' +
       '先判断用户意图，严格区分“数据管理”和“流程修改”。\n' +
       '自定义组件严格限制：除非用户在当前对话中明确要求新建或修改自定义组件，否则禁止调用 dm_chat_create_component 或 dm_chat_update_component，不得为了完成普通流程自行创建组件。已存在的 component.<id> 节点只有在确实匹配需求时才可使用；不要新建组件来替代脚本兜底。\n' +
@@ -1450,6 +1493,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       selectedNodeId: undefined,
       toolCallsThisTurn: 0,
       autoApply: true,
+      fileAccess: defaultFileAccess(),
       runState: emptyRunState(),
       loadedResourceGroups: [],
       toolCache: new Map(),
@@ -1552,7 +1596,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
         session.autoApply
           ? 'auto（dm_chat_patch_workflow 和 dm_chat_plan 都会自动应用，不要向用户请求确认）'
           : 'manual（dm_chat_plan 只生成计划并等待用户确认；不要用 dm_chat_patch_workflow 直接应用，可仅 dryRun 预览）'
-      }。`
+      }。\n${describeFileAccess(session.fileAccess)}`
     await this.autoRememberFromUserMessage(taskId, text)
     const memoryPrompt = await this.memoryPromptFor(taskId, workflowId)
     const prompt =
@@ -1685,6 +1729,46 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       throw new Error('model selection was not recorded')
     }
     return current
+  }
+
+  async fileAccess(sessionId: string): Promise<AuthoringChatFileAccess> {
+    await this.ensureLoaded()
+    const session = this.requireSession(sessionId)
+    return cloneFileAccess(session.fileAccess)
+  }
+
+  async setFileAccess(
+    sessionId: string,
+    access: AuthoringChatFileAccess,
+  ): Promise<AuthoringChatFileAccess> {
+    await this.ensureLoaded()
+    const session = this.requireSession(sessionId)
+    const validated = await validateLocalFileAccess(
+      access,
+      this.protectedLocalRoots(),
+    )
+    session.fileAccess = validated
+    this.emit(session, {
+      type: 'file_access',
+      fileAccess: cloneFileAccess(validated),
+    })
+    this.scheduleSave()
+    return cloneFileAccess(validated)
+  }
+
+  async listLocalDirectories(
+    path?: string,
+  ): Promise<AuthoringLocalDirectoryListing> {
+    return listLocalDirectoriesForPicker(path)
+  }
+
+  private protectedLocalRoots(): string[] {
+    const roots: string[] = []
+    if (this.options.dataDir !== undefined) {
+      roots.push(resolve(this.options.dataDir))
+    }
+    roots.push(resolve(homedir(), '.datamarten'), resolve(homedir(), '.dsh'))
+    return roots
   }
 
   private async admitImages(
@@ -1842,6 +1926,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
             selectedNodeId: undefined,
             toolCallsThisTurn: 0,
             autoApply: record.autoApply !== false,
+            fileAccess: normalizeFileAccess(record.fileAccess),
             runState: normalizeRunState(record.runState),
             loadedResourceGroups: Array.isArray(record.loadedResourceGroups)
               ? record.loadedResourceGroups.filter(
@@ -2083,6 +2168,16 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
                   '用户没有明确要求新建、修改或删除自定义组件。禁止自行创建组件；现有预设节点无法满足需求时，请使用 script.run 脚本执行节点并内联编写脚本。',
               }
             }
+            if (
+              LOCAL_FILE_TOOL_NAMES.has(exec.name) &&
+              session.fileAccess.mode === 'off'
+            ) {
+              return {
+                kind: 'deny' as const,
+                reason:
+                  '用户尚未开启本地文件读取权限。请提示用户在 DataMarten 对话输入区的“文件权限”中选择要授权的文件夹或整个电脑（只读）。',
+              }
+            }
             if (DESTRUCTIVE_CHAT_TOOLS.has(exec.name)) {
               if (session.autoApply) {
                 return { kind: 'allow' as const }
@@ -2239,6 +2334,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       selectedNodeId: input.nodeIds[0],
       toolCallsThisTurn: 0,
       autoApply: false,
+      fileAccess: defaultFileAccess(),
       runState: emptyRunState(),
       loadedResourceGroups: [],
       toolCache: new Map(),
@@ -2667,6 +2763,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       usage: { ...session.usage },
       plannerUsage: { ...session.plannerUsage },
       autoApply: session.autoApply,
+      fileAccess: session.fileAccess,
       runState: session.runState,
       loadedResourceGroups: session.loadedResourceGroups,
     }))
@@ -7000,6 +7097,104 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
             })
           }
           return json({ ok: forgotten, forgotten, id: args.id })
+        },
+      }),
+      defineTool({
+        name: LOCAL_FILE_LIST_TOOL_NAME,
+        description:
+          'List files and folders inside the local-file read scope the user granted to this chat. Read-only. In scoped mode a relative path resolves from the first allowed root; omit path to list that root. Paths outside the granted scope are rejected.',
+        parameters: {
+          path: {
+            type: 'string',
+            description:
+              'Folder path to list: absolute, or relative to the first allowed root. Omit to list the first allowed root (or home in full-computer mode).',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return json(
+            await listLocalFiles(
+              session.fileAccess,
+              typeof args.path === 'string' ? args.path : undefined,
+              chat.protectedLocalRoots(),
+            ),
+          )
+        },
+      }),
+      defineTool({
+        name: LOCAL_FILE_SEARCH_TOOL_NAME,
+        description:
+          'Search file names and UTF-8 text content inside the local-file read scope the user granted to this chat. Read-only. Skips symlinks and common build/dependency folders; returns file paths and matching lines.',
+        parameters: {
+          query: {
+            type: 'string',
+            required: true,
+            description: 'Case-insensitive text to match in file names and content.',
+          },
+          path: {
+            type: 'string',
+            description:
+              'Folder or file to search: absolute, or relative to the first allowed root. Omit to search the first allowed root (or home in full-computer mode).',
+          },
+          maxResults: {
+            type: 'integer',
+            description: 'Maximum matches to return; defaults to 50, capped at 100.',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return json(
+            await searchLocalFiles(
+              session.fileAccess,
+              typeof args.path === 'string' ? args.path : undefined,
+              typeof args.query === 'string' ? args.query : '',
+              typeof args.maxResults === 'number' ? args.maxResults : undefined,
+              chat.protectedLocalRoots(),
+            ),
+          )
+        },
+      }),
+      defineTool({
+        name: LOCAL_FILE_READ_TOOL_NAME,
+        description:
+          'Read a UTF-8 text file (or UTF-16 with BOM) inside the local-file read scope the user granted to this chat. Read-only; returns line-numbered content, pagination metadata, and nextOffset when more lines remain. Files over 2 MB and binary files are rejected.',
+        parameters: {
+          file_path: {
+            type: 'string',
+            required: true,
+            description:
+              'Text file path to read: absolute, or relative to the first allowed root.',
+          },
+          offset: {
+            type: 'integer',
+            description: '1-based start line; defaults to 1.',
+          },
+          limit: {
+            type: 'integer',
+            description:
+              'Number of lines to read; defaults to 200, capped at 500.',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return json(
+            await readLocalFile(
+              session.fileAccess,
+              typeof args.file_path === 'string' ? args.file_path : undefined,
+              args.offset,
+              args.limit,
+              chat.protectedLocalRoots(),
+            ),
+          )
         },
       }),
     ]
