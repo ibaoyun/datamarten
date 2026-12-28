@@ -9545,6 +9545,7 @@ function migrateWorkflowKeyValueReferences(workflow: Workflow): boolean {
   ])
   let changed = false
   for (const node of Object.values(workflow.nodes)) {
+    if (migrateReferenceLeafEditors(node.input)) changed = true
     const fieldNames = KEY_VALUE_OBJECT_FIELDS.get(node.typeKey)
     if (fieldNames !== undefined) {
       for (const fieldName of fieldNames) {
@@ -9612,6 +9613,22 @@ function migrateWorkflowKeyValueReferences(workflow: Workflow): boolean {
       delete param.value
       changed = true
     }
+  }
+  return changed
+}
+
+function migrateReferenceLeafEditors(
+  param: ParamNode,
+  insideArray = false,
+): boolean {
+  let changed = false
+  const inArray = insideArray || param.valueType === 'array'
+  for (const child of param.children) {
+    if (inArray && child.ref !== undefined && child.editor === undefined) {
+      child.editor = 'value-input'
+      changed = true
+    }
+    if (migrateReferenceLeafEditors(child, inArray)) changed = true
   }
   return changed
 }

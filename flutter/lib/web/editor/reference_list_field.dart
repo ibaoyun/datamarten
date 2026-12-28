@@ -45,6 +45,7 @@ class _ReferenceListFieldState extends State<ReferenceListField> {
             value: _formatValue(child.value),
             ref: child.ref,
             type: child.type,
+            editor: child.editor ?? (child.ref != null ? 'value-input' : null),
           ),
       ];
     }
@@ -65,7 +66,11 @@ class _ReferenceListFieldState extends State<ReferenceListField> {
           final normalized = trimmed.startsWith('#')
               ? '\$${trimmed.substring(1)}'
               : trimmed;
-          return _ListItem(ref: normalized, type: widget.itemType);
+          return _ListItem(
+            ref: normalized,
+            type: widget.itemType,
+            editor: 'value-input',
+          );
         }
       }
     }
@@ -120,6 +125,11 @@ class _ReferenceListFieldState extends State<ReferenceListField> {
             'name': '[$index]',
             'valueType': _items[index].type,
             'children': <dynamic>[],
+            if (_items[index].ref != null)
+              'editor': _items[index].editor ?? 'value-input',
+            if (_items[index].ref == null &&
+                _items[index].editor != null)
+              'editor': _items[index].editor,
             if (_items[index].ref != null) 'ref': _items[index].ref,
             if (_items[index].ref == null) 'value': _parseValue(_items[index]),
           },
@@ -165,7 +175,10 @@ class _ReferenceListFieldState extends State<ReferenceListField> {
       ),
     );
     if (ref == null || ref.isEmpty) return;
-    setState(() => item.ref = ref);
+    setState(() {
+      item.ref = ref;
+      item.editor = 'value-input';
+    });
     _commit();
   }
 
@@ -277,9 +290,13 @@ class _ReferenceListFieldState extends State<ReferenceListField> {
 }
 
 class _ListItem {
-  _ListItem({String value = '', this.ref, this.type = 'string'})
-    : id = 'item-${DateTime.now().microsecondsSinceEpoch}-${_sequence++}',
-      controller = TextEditingController(text: value);
+  _ListItem({
+    String value = '',
+    this.ref,
+    this.type = 'string',
+    this.editor,
+  }) : id = 'item-${DateTime.now().microsecondsSinceEpoch}-${_sequence++}',
+       controller = TextEditingController(text: value);
 
   static int _sequence = 0;
 
@@ -287,6 +304,7 @@ class _ListItem {
   final TextEditingController controller;
   final String type;
   String? ref;
+  String? editor;
 
   void dispose() {
     controller.dispose();

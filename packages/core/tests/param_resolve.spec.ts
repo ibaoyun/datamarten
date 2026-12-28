@@ -437,6 +437,26 @@ describe('parameter resolution', () => {
     })
   })
 
+  it('resolves array reference leaves even when editor metadata is missing', () => {
+    const objects = param('objects', 'objects', 'array', {
+      children: [
+        {
+          id: 'objects.0',
+          name: '[0]',
+          valueType: 'string',
+          ref: '$node-a/object',
+          children: [],
+        },
+      ],
+    })
+    expect(
+      resolveParamTree(
+        objects,
+        recordParamSource({ 'node-a': { object: { a: 1 } } }),
+      ),
+    ).toEqual([{ a: 1 }])
+  })
+
   it('builds and resolves array rows with nested references', () => {
     const known = new Set(['node-llm', 'node-http'])
     const children = buildParamChildrenFromArrayValues(

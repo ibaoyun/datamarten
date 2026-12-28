@@ -384,7 +384,8 @@ function convertParamValue(value: unknown, param: ParamNode): unknown {
     param.editor === 'table-rows' ||
     param.editor === 'task-var-value' ||
     param.editor === 'value-input' ||
-    param.editor === 'json-any'
+    param.editor === 'json-any' ||
+    (param.ref != null && /^\[\d+\]$/u.test(param.name))
   ) {
     return value
   }
