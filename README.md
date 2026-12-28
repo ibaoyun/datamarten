@@ -6,6 +6,8 @@
 
 DataMarten 将网页数据采集和流程编排集成到 DeepSeek Harness 中：用自然语言描述需求即可生成、修改和校验流程，并统一管理任务、数据表、变量、Web API、MCP 和自定义组件。
 
+开发者：**昆明索强科技有限公司**
+
 ## 开源
 
 DataMarten 使用 MIT License 开源，完整源代码公开，包括工作流内核、节点执行器、数据表、AI 编排、MCP 服务、Flutter Web 编辑器、Harness 适配器和插件打包脚本。
