@@ -1278,6 +1278,7 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '只有确认接口是公开、简单、无状态且不需要浏览器会话/Cookie/JS 渲染/浏览器指纹时，才使用普通 http.request；不要默认用 http.request 替代 Playwright。\n' +
       'Playwright 节点的选择器参数（selector、拖拽 source/target、快照/截图 target）是选择器数组：需要传数组，按优先级从主选择器到备用选择器排列（例如 ["#main .item", ".item-list > li"]），不要把多个选择器拼成一个字符串；运行时采用第一个在页面中存在的选择器并忽略后续项；数组项可以是普通 CSS/XPath 选择器或 $节点ID/字段路径引用，不能用 #main 这种 CSS ID 选择器充当节点引用。\n' +
       '整体规划时充分利用 data.* 数据处理节点，不要动辄用 script.run 包办：对象构造/合并/解构/数据构造用 data.object_make/object_merge/object_destruct/construct，' +
+      '数组参数中的节点引用直接写 "$节点ID/字段" 字符串，例如 objects: ["$node-a/object", "$node-b/object"]，不要写成 {"ref":"$节点ID/字段"} 包装对象；' +
       'JSON 文本与对象互转用 data.json_parse/json_stringify，类型转换用 data.type_convert，兜底取值用 data.first_not_null，' +
       '数值计算用 data.operation，数组信息用 data.array_info，流程变量用 data.var，表读取/查询/写入/游标用 data.table_*。' +
       '脚本节点只用于这些节点无法表达的复杂算法、动态循环或复杂字符串处理，或用户明确要求脚本。\n' +
@@ -6502,7 +6503,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       defineTool({
         name: 'dm_chat_patch_workflow',
         description:
-          'PREFERRED for focused workflow edits in auto mode. Apply node-level operations atomically: add_node, update_node, delete_node, set_param, connect, disconnect, set_workflow_params. The patch is dry-run against the current workflow, compile-checked (references/connections/node schema), then applied. Small edits should use this instead of regenerating a full plan. Use `dryRun:true` to validate/preview without writing; when the UI Auto toggle is off, direct apply is rejected and dm_chat_plan should be used instead. Failures return structured issues with nodeId/paramPath/connectionId for immediate repair.',
+          'PREFERRED for focused workflow edits in auto mode. Apply node-level operations atomically: add_node, update_node, delete_node, set_param, connect, disconnect, set_workflow_params. The patch is dry-run against the current workflow, compile-checked (references/connections/node schema), then applied. Small edits should use this instead of regenerating a full plan. Use `dryRun:true` to validate/preview without writing; when the UI Auto toggle is off, direct apply is rejected and dm_chat_plan should be used instead. Failures return structured issues with nodeId/paramPath/connectionId for immediate repair. In arrays and object values, write node references as plain "$nodeId/field" strings (for example objects: ["$node-a/object", "$node-b/object"]), never as {"ref":"$nodeId/field"} wrapper objects.',
         parameters: {
           goal: {
             type: 'string',

@@ -399,6 +399,44 @@ describe('parameter resolution', () => {
     })
   })
 
+  it('unwraps {ref} wrapper objects in array items', () => {
+    const known = new Set(['node-a', 'node-b'])
+    const children = buildParamChildrenFromArrayValues(
+      [{ ref: '$node-a/object' }, { ref: '#node-b/object' }],
+      { idPrefix: 'merge/input/objects', knownNodeIds: known },
+    )
+    expect(children[0]).toMatchObject({
+      name: '[0]',
+      ref: '$node-a/object',
+      editor: 'value-input',
+    })
+    expect(children[1]).toMatchObject({
+      name: '[1]',
+      ref: '$node-b/object',
+      editor: 'value-input',
+    })
+    const root = param('objects', 'objects', 'array', { children })
+    expect(
+      resolveParamTree(
+        root,
+        recordParamSource({
+          'node-a': { object: { a: 1 } },
+          'node-b': { object: { b: 2 } },
+        }),
+      ),
+    ).toEqual([{ a: 1 }, { b: 2 }])
+
+    // A property literally named "ref" in a key-value object stays a property.
+    const keyValueChildren = buildParamChildrenFromObjectValues(
+      { ref: '$node-a/object' },
+      { idPrefix: 'make/input/values', knownNodeIds: known },
+    )
+    expect(keyValueChildren[0]).toMatchObject({
+      name: 'ref',
+      ref: '$node-a/object',
+    })
+  })
+
   it('builds and resolves array rows with nested references', () => {
     const known = new Set(['node-llm', 'node-http'])
     const children = buildParamChildrenFromArrayValues(

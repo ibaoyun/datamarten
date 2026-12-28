@@ -52,8 +52,24 @@ class _ReferenceListFieldState extends State<ReferenceListField> {
     if (value is! List) return [];
     return [
       for (final item in value.where((item) => item != null))
-        _ListItem(value: _formatValue(item), type: widget.itemType),
+        _listItemFromValue(item),
     ];
+  }
+
+  _ListItem _listItemFromValue(Object? item) {
+    if (item is Map && item.length == 1) {
+      final rawRef = item['ref'];
+      if (rawRef is String) {
+        final trimmed = rawRef.trim();
+        if (RegExp(r'^[$#][^/\s]+(?:/[^\s/]+)*$').hasMatch(trimmed)) {
+          final normalized = trimmed.startsWith('#')
+              ? '\$${trimmed.substring(1)}'
+              : trimmed;
+          return _ListItem(ref: normalized, type: widget.itemType);
+        }
+      }
+    }
+    return _ListItem(value: _formatValue(item), type: widget.itemType);
   }
 
   String _formatValue(Object? value) {

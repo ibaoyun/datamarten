@@ -330,9 +330,13 @@ String paramRefLabel(
 
 /// Best-effort element type for an array parameter.
 ///
-/// Prefers declared child types, then the first existing value, and falls back
-/// to string for empty arrays.
+/// Prefers known object-array metadata, then declared child types, then the
+/// first existing value, and falls back to string for empty arrays.
 String paramArrayItemType(ParamReadModel param, {NodeReadModel? node}) {
+  if (node != null &&
+      _knownObjectArrayParams.contains('${node.typeKey}:${param.name}')) {
+    return 'object';
+  }
   if (param.children.isNotEmpty) return param.children.first.type;
   final value = param.value;
   if (value is List && value.isNotEmpty) {
@@ -342,10 +346,6 @@ String paramArrayItemType(ParamReadModel param, {NodeReadModel? node}) {
     if (first is double) return 'number';
     if (first is Map) return 'object';
     if (first is List) return 'array';
-  }
-  if (node != null &&
-      _knownObjectArrayParams.contains('${node.typeKey}:${param.name}')) {
-    return 'object';
   }
   return 'string';
 }

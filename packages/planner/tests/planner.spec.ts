@@ -5,6 +5,8 @@ import {
   applyCommands,
   createNodeInstance,
   NodeTypeRegistry,
+  recordParamSource,
+  resolveParamTree,
   workflowSchema,
   type TaskMemoryEntry,
   type Workflow,
@@ -832,6 +834,87 @@ describe('workflow planner', () => {
         }),
       ]),
     )
+  })
+
+  it('projects object_merge {ref} wrapper items into reference children', () => {
+    const plan: WorkflowPlan = {
+      goal: '合并两个对象',
+      summary: '构造两个对象后合并。',
+      steps: [
+        {
+          id: 'first',
+          title: '构造对象 A',
+          typeKey: 'data.object_make',
+          reason: '准备第一个对象',
+          input: { values: { a: 1 } },
+          output: [{ name: 'object', valueType: 'object' }],
+        },
+        {
+          id: 'second',
+          title: '构造对象 B',
+          typeKey: 'data.object_make',
+          reason: '准备第二个对象',
+          input: { values: { b: 2 } },
+          output: [{ name: 'object', valueType: 'object' }],
+        },
+        {
+          id: 'merge',
+          title: '合并对象',
+          typeKey: 'data.object_merge',
+          reason: '合并两个对象',
+          dependsOn: ['first', 'second'],
+          input: {
+            objects: [{ ref: '$first/object' }, { ref: '#second/object' }],
+          },
+        },
+      ],
+    }
+    const types = registry()
+    const batch = planToCommandBatch(plan, {
+      nodeTypes: types,
+      workflow: emptyWorkflow(),
+    })
+    expect(batch.issues).toEqual([])
+    expect(batch.commands).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          op: 'set_param_children',
+          path: 'input/objects',
+          children: [
+            expect.objectContaining({
+              name: '[0]',
+              ref: '$node-first/object',
+            }),
+            expect.objectContaining({
+              name: '[1]',
+              ref: '$node-second/object',
+            }),
+          ],
+        }),
+      ]),
+    )
+    const applied = applyCommands(emptyWorkflow(), batch.commands, {
+      revision: 0,
+      nodeTypes: types,
+    })
+    const merge = applied.workflow.nodes['node-merge']
+    const objects = merge?.input.children.find(
+      (child) => child.name === 'objects',
+    )
+    expect(objects?.value).toBeUndefined()
+    expect(objects?.children.map((child) => child.ref)).toEqual([
+      '$node-first/object',
+      '$node-second/object',
+    ])
+    expect(
+      resolveParamTree(
+        objects!,
+        recordParamSource({
+          'node-first': { object: { a: 1 } },
+          'node-second': { object: { b: 2 } },
+        }),
+      ),
+    ).toEqual([{ a: 1 }, { b: 2 }])
   })
 
   it('projects table_write rows into child row params', () => {

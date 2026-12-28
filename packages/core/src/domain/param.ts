@@ -92,6 +92,30 @@ export function isEmbeddedParamReference(
   return match !== null && knownNodeIds.has(match[1]!)
 }
 
+/**
+ * Extract a node output reference from a plain string or from the
+ * `{ ref: "$nodeId/path" }` wrapper object that AI plans sometimes emit for
+ * array items and nested values.
+ */
+export function extractEmbeddedParamReference(
+  value: unknown,
+  knownNodeIds: ReadonlySet<string> = new Set(),
+): string | undefined {
+  if (isEmbeddedParamReference(value, knownNodeIds)) return value
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined
+  }
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record)
+  if (keys.length !== 1 || keys[0] !== 'ref') return undefined
+  const ref = record['ref']
+  if (typeof ref !== 'string') return undefined
+  const trimmed = ref.trim()
+  return isEmbeddedParamReference(trimmed, knownNodeIds)
+    ? trimmed
+    : undefined
+}
+
 /** True when a literal value contains an embedded reference at any depth. */
 export function containsEmbeddedParamReference(
   value: unknown,
@@ -143,8 +167,10 @@ function buildParamChild(
   id: string,
   knownNodeIds: ReadonlySet<string>,
 ): ParamNode {
-  if (isEmbeddedParamReference(value, knownNodeIds)) {
-    const normalized = value.startsWith('#') ? `$${value.slice(1)}` : value
+  const reference = extractEmbeddedParamReference(value, knownNodeIds)
+  if (reference !== undefined) {
+    const normalized =
+      reference.startsWith('#') ? `$${reference.slice(1)}` : reference
     return {
       id,
       name,
@@ -239,12 +265,13 @@ function buildParamArrayItem(
   knownNodeIds: ReadonlySet<string>,
   decomposeObjects: boolean,
 ): ParamNode {
-  if (isEmbeddedParamReference(value, knownNodeIds)) {
-    return buildParamRefLeaf(name, value, id)
+  const reference = extractEmbeddedParamReference(value, knownNodeIds)
+  if (reference !== undefined) {
+    return buildParamRefLeaf(name, reference, id)
   }
   if (Array.isArray(value)) {
-    const nestedRefs = value.some((item) =>
-      isEmbeddedParamReference(item, knownNodeIds),
+    const nestedRefs = value.some(
+      (item) => extractEmbeddedParamReference(item, knownNodeIds) !== undefined,
     )
     if (decomposeObjects || nestedRefs) {
       return {
@@ -313,12 +340,16 @@ function buildParamRowField(
   knownNodeIds: ReadonlySet<string>,
   decomposeObjects: boolean,
 ): ParamNode {
-  if (isEmbeddedParamReference(value, knownNodeIds)) {
-    return buildParamRefLeaf(name, value, id)
+  const reference = extractEmbeddedParamReference(value, knownNodeIds)
+  if (reference !== undefined) {
+    return buildParamRefLeaf(name, reference, id)
   }
   if (Array.isArray(value)) {
     if (
-      value.some((item) => isEmbeddedParamReference(item, knownNodeIds)) ||
+      value.some(
+        (item) =>
+          extractEmbeddedParamReference(item, knownNodeIds) !== undefined,
+      ) ||
       (decomposeObjects && value.some((item) => item !== null && typeof item === 'object'))
     ) {
       return {

@@ -28,7 +28,7 @@ import {
   buildWorkflowReadModel,
   containsEmbeddedParamReference,
   createNodeInstance,
-  isEmbeddedParamReference,
+  extractEmbeddedParamReference,
   formatNodeParamResolutionError,
   upgradeWorkflowNodes,
   type NodeUpgradeIssue,
@@ -9599,8 +9599,9 @@ function migrateWorkflowKeyValueReferences(workflow: Workflow): boolean {
         (node.typeKey === 'data.table_write' && param.name === 'rows') ||
         (node.typeKey === 'data.table_query' && param.name === 'conditions')
       if (param.value.length === 0) continue
-      const hasTopLevelRefs = param.value.some((item) =>
-        isEmbeddedParamReference(item, knownNodeIds),
+      const hasTopLevelRefs = param.value.some(
+        (item) =>
+          extractEmbeddedParamReference(item, knownNodeIds) !== undefined,
       )
       if (!decomposeObjects && !hasTopLevelRefs) continue
       param.children = buildParamChildrenFromArrayValues(param.value, {

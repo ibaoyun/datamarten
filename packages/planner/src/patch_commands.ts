@@ -83,6 +83,18 @@ function normalizeRef(ref: string): string {
   return ref.startsWith('#') ? `$${ref.slice(1)}` : ref
 }
 
+function refWrapperValue(value: unknown): string | undefined {
+  if (!isRecord(value)) return undefined
+  const keys = Object.keys(value)
+  if (keys.length !== 1 || keys[0] !== 'ref') return undefined
+  const ref = value['ref']
+  if (typeof ref !== 'string') return undefined
+  const trimmed = ref.trim()
+  return /^[$#][^/\s]+(?:\/[^\s/]+)*$/u.test(trimmed)
+    ? normalizeRef(trimmed)
+    : undefined
+}
+
 function setNested(
   target: Record<string, unknown>,
   parts: readonly string[],
@@ -387,7 +399,8 @@ export function workflowPatchToCommandBatch(
       }
       const clear = raw['clear'] === true
       const children = raw['children']
-      const ref = asString(raw['ref'])
+      const ref =
+        asString(raw['ref']) ?? refWrapperValue(raw['value'])
       const hasChildren = Array.isArray(children)
       const path = parts.join('/')
       const pushDirect = (command: EditCommand): void => {

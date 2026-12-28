@@ -11,6 +11,7 @@ import {
   buildParamChildrenFromObjectValues,
   containsEmbeddedParamReference,
   createNodeInstance,
+  extractEmbeddedParamReference,
   isEmbeddedParamReference,
   validateCommands,
   type EditCommand,
@@ -376,7 +377,7 @@ export function planToCommandBatch(
         return clone
       })
       for (const [field, rawValue] of Object.entries(input)) {
-        const value = remapRefs(rawValue, nodeIds)
+        const value = unwrapReferenceWrapperValue(remapRefs(rawValue, nodeIds))
         let child = baseChildren.find((item) => item.name === field)
         if (child === undefined) {
           child = {
@@ -435,7 +436,10 @@ export function planToCommandBatch(
           nodeIds,
           isPlaywrightSelector ? { preserveHashSelectors: true } : undefined,
         )
-        let value = resolvedValue
+        const isKeyValueField = isKeyValueObjectField(step.typeKey, field)
+        let value = isKeyValueField
+          ? resolvedValue
+          : unwrapReferenceWrapperValue(resolvedValue)
         if (isPlaywrightSelector && typeof resolvedValue === 'string') {
           const selectorText: string = resolvedValue
           const looksLikeReference =
@@ -465,11 +469,9 @@ export function planToCommandBatch(
                 .filter((line) => line.length > 0)
           }
         }
-        const isKeyValueObject =
-          isKeyValueObjectField(step.typeKey, field) && isRecord(value)
+        const isKeyValueObject = isKeyValueField && isRecord(value)
         const keyValueParamTree =
-          isKeyValueObjectField(step.typeKey, field) &&
-          (isRecord(value) || Array.isArray(value))
+          isKeyValueField && (isRecord(value) || Array.isArray(value))
             ? extractParamTreeChildren(value)
             : undefined
         if (isPlanReference(value, fieldSpec)) {
@@ -600,7 +602,11 @@ export function planToCommandBatch(
             ? value.some((item) =>
                 isPlaywrightSelectorReference(item, knownNodeIds),
               )
-            : value.some((item) => isEmbeddedParamReference(item, knownNodeIds)))
+            : value.some(
+                (item) =>
+                  extractEmbeddedParamReference(item, knownNodeIds) !==
+                  undefined,
+              ))
         ) {
           commands.push({
             op: 'clear_param_value',
@@ -872,6 +878,16 @@ function uniqueConnectionId(base: string, used: readonly string[]): string {
   return candidate
 }
 
+function unwrapReferenceWrapperValue(value: unknown): unknown {
+  if (!isRecord(value)) return value
+  const keys = Object.keys(value)
+  if (keys.length !== 1 || keys[0] !== 'ref') return value
+  const ref = value['ref']
+  if (typeof ref !== 'string') return value
+  const trimmed = ref.trim()
+  return /^[$#][^/\s]+(?:\/[^\s/]+)*$/u.test(trimmed) ? trimmed : value
+}
+
 function isPlanReference(
   value: unknown,
   field: ParamFieldSpec | undefined,
@@ -1124,12 +1140,11 @@ function buildParamTreeNodes(
           : rawRef
         : undefined
     const rawValue = item['value']
-    if (
-      ref === undefined &&
-      typeof rawValue === 'string' &&
-      isEmbeddedParamReference(rawValue, knownNodeIds)
-    ) {
-      ref = rawValue.startsWith('#') ? `$${rawValue.slice(1)}` : rawValue
+    if (ref === undefined) {
+      const embedded = extractEmbeddedParamReference(rawValue, knownNodeIds)
+      if (embedded !== undefined) {
+        ref = embedded.startsWith('#') ? `$${embedded.slice(1)}` : embedded
+      }
     }
     const childrenRaw = Array.isArray(item['children'])
       ? item['children'].filter(isRecord)

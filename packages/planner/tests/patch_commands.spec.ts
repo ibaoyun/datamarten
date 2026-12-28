@@ -226,6 +226,96 @@ describe('workflow patch commands', () => {
     expect(inputChild?.value).toBeUndefined()
   })
 
+  it('normalizes {ref} wrappers in update_node arrays and set_param values', () => {
+    const types = registry()
+    const workflow = emptyWorkflow()
+    const first = workflowPatchToCommandBatch(
+      {
+        operations: [
+          {
+            op: 'add_node',
+            typeKey: 'data.object_make',
+            nodeId: 'node-a',
+            input: { values: { a: 1 } },
+            output: [{ name: 'object', valueType: 'object' }],
+          },
+          {
+            op: 'add_node',
+            typeKey: 'data.object_merge',
+            nodeId: 'node-merge',
+            input: { objects: [{ ref: '$node-a/object' }] },
+          },
+        ],
+      },
+      { nodeTypes: types, workflow, revision: 0 },
+    )
+    expect(first.issues).toEqual([])
+    const applied = applyCommands(workflow, first.commands, {
+      revision: 0,
+      nodeTypes: types,
+    })
+    const objects = applied.workflow.nodes['node-merge']?.input.children.find(
+      (child) => child.name === 'objects',
+    )
+    expect(objects?.value).toBeUndefined()
+    expect(objects?.children.map((child) => child.ref)).toEqual([
+      '$node-a/object',
+    ])
+
+    const second = workflowPatchToCommandBatch(
+      {
+        operations: [
+          {
+            op: 'update_node',
+            nodeId: 'node-merge',
+            input: {
+              objects: [{ ref: '$node-a/object' }, { ref: '#node-a/object' }],
+            },
+          },
+        ],
+      },
+      { nodeTypes: types, workflow: applied.workflow, revision: 1 },
+    )
+    expect(second.issues).toEqual([])
+    const updated = applyCommands(applied.workflow, second.commands, {
+      revision: 1,
+      nodeTypes: types,
+    })
+    const updatedObjects =
+      updated.workflow.nodes['node-merge']?.input.children.find(
+        (child) => child.name === 'objects',
+      )
+    expect(updatedObjects?.value).toBeUndefined()
+    expect(updatedObjects?.children.map((child) => child.ref)).toEqual([
+      '$node-a/object',
+      '$node-a/object',
+    ])
+
+    const third = workflowPatchToCommandBatch(
+      {
+        operations: [
+          {
+            op: 'set_param',
+            nodeId: 'node-a',
+            path: 'input/values',
+            value: { ref: '$node-a/object' },
+          },
+        ],
+      },
+      { nodeTypes: types, workflow: updated.workflow, revision: 2 },
+    )
+    expect(third.issues).toEqual([])
+    expect(
+      third.commands.some(
+        (command) =>
+          command.op === 'set_param_ref' &&
+          command.nodeId === 'node-a' &&
+          command.path === 'input/values' &&
+          command.ref === '$node-a/object',
+      ),
+    ).toBe(true)
+  })
+
   it('reports compile issues with node and parameter locations', () => {
     const types = registry()
     const workflow = emptyWorkflow()
