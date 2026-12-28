@@ -44,6 +44,21 @@ String commentNodeText(NodeReadModel node) {
   return value?.toString() ?? '';
 }
 
+/// Secondary card label for `workflow.run` nodes: show the target flow name.
+String workflowRunSubtitle(
+  NodeReadModel node,
+  Map<String, String> workflowNames,
+) {
+  final workflowParam = node.input.child('workflow');
+  final value = workflowParam?.value?.toString().trim() ?? '';
+  final targetId = value.isNotEmpty
+      ? value
+      : workflowParam?.ref?.toString().trim() ?? '';
+  if (targetId.isEmpty) return '目标流程：未选择';
+  final name = workflowNames[targetId]?.trim() ?? '';
+  return '目标流程：${name.isEmpty ? targetId : name}';
+}
+
 Offset inputSlotAnchor(Rect rect) => Offset(rect.left, rect.center.dy);
 
 Offset outputSlotAnchor(Rect rect, int index, int count) {
@@ -149,6 +164,7 @@ class NodeCanvasPainter extends CustomPainter {
     required this.positions,
     required this.details,
     this.commentSizes = const <String, Size>{},
+    this.workflowNames = const <String, String>{},
     required this.runStates,
     required this.pan,
     required this.scale,
@@ -170,6 +186,7 @@ class NodeCanvasPainter extends CustomPainter {
   final Map<String, Offset> positions;
   final Map<String, CapabilityDetail> details;
   final Map<String, Size> commentSizes;
+  final Map<String, String> workflowNames;
   final Map<String, NodeRunStateModel> runStates;
   final Offset pan;
   final double scale;
@@ -341,11 +358,19 @@ class NodeCanvasPainter extends CustomPainter {
         130,
       );
       final typeTitle = details[node.typeKey]?.title ?? node.typeKey;
+      final isWorkflowRun = node.typeKey == 'workflow.run';
       _paintText(
         canvas,
-        '类型：$typeTitle',
+        isWorkflowRun
+            ? workflowRunSubtitle(node, workflowNames)
+            : '类型：$typeTitle',
         Offset(rect.left + 14, rect.top + 42),
-        const TextStyle(color: Color(0xFF8FA3BF), fontSize: 11),
+        TextStyle(
+          color: isWorkflowRun
+              ? const Color(0xFF9DB7D9)
+              : const Color(0xFF8FA3BF),
+          fontSize: 11,
+        ),
         170,
       );
       _paintNodeActions(

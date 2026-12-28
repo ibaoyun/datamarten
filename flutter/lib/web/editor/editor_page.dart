@@ -7102,6 +7102,12 @@ class _EditorPageState extends State<EditorPage> {
                                       positions: _positions,
                                       details: _details,
                                       commentSizes: _commentSizes(),
+                                      workflowNames: {
+                                        for (final item
+                                            in _task?.workflows ??
+                                                const <WorkflowSummary>[])
+                                          item.id: item.name,
+                                      },
                                       runStates:
                                           _run?.displayNodeStates ??
                                           const <String, NodeRunStateModel>{},
