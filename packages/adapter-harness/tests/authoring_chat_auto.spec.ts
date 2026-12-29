@@ -1056,6 +1056,131 @@ describe('Harness authoring chat auto apply', () => {
     expect(serialized).toContain('公告标题: string')
   })
 
+  it('captures page snapshots and analyzes them with lazy page tools', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'datamarten-chat-page-'))
+    const manager = new FakeInspectBrowserManager()
+    const replies: (string | StreamChunk[])[] = [
+      toolCall('call-load-page', 'dm_chat_load_resource_tools', {
+        groups: ['page'],
+      }),
+      toolCall('call-capture', 'dm_chat_capture_page', {
+        url: 'https://example.com/notices',
+        waitMs: 0,
+      }),
+      '已生成页面快照。',
+    ]
+    const { chat, task } = await setup(replies, {
+      root,
+      browserSessionManager: manager,
+    })
+    manager.nextEvaluation = {
+      title: '公告列表',
+      html: '<html><body><div id="list"><div class="item">A</div><div class="item">B</div></div></body></html>',
+      visibleText: 'A B',
+      links: [
+        { href: 'https://example.com/notice/1', text: 'A' },
+        { href: 'https://example.com/notice/2', text: 'B' },
+      ],
+      blocks: [],
+      controls: [],
+    }
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '分析入口页结构')
+    const turnOne = await waitIdle(chat, info.sessionId)
+    const loadResult = turnOne.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-load-page',
+    )
+    expect(String(loadResult?.['text'])).toContain('dm_chat_page_overview')
+    const captureResult = turnOne.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-capture',
+    )
+    expect(captureResult?.['isError']).toBe(false)
+    const captured = JSON.parse(String(captureResult?.['text'])) as {
+      ok: boolean
+      snapshotId: string
+      overview: { title: string; linkCount: number }
+    }
+    expect(captured.ok).toBe(true)
+    expect(captured.snapshotId).toMatch(/^snap-/)
+    expect(captured.overview).toMatchObject({ title: '公告列表', linkCount: 2 })
+    expect(String(captureResult?.['text'])).not.toContain('<div id="list">')
+
+    const beforeSeq = Math.max(
+      0,
+      ...chat.poll(info.sessionId, 0).map((event) => event.seq),
+    )
+    const snapshotId = captured.snapshotId
+    replies.push(
+      toolCall('call-links', 'dm_chat_page_link_patterns', { snapshotId }),
+      toolCall('call-read-dom', 'dm_chat_page_read_dom', {
+        snapshotId,
+        selector: '#list .item',
+        maxChars: 500,
+      }),
+      toolCall('call-next', 'dm_chat_probe_next_page', {
+        snapshotId,
+        link: '/notice/1',
+        purpose: 'confirm landing page',
+        waitMs: 0,
+      }),
+      '分析完成。',
+    )
+    await chat.send(info.sessionId, '继续分析')
+    let turnTwo: Array<{ type: string; [key: string]: unknown }> = []
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      const newer = chat.poll(info.sessionId, beforeSeq) as Array<{
+        type: string
+        [key: string]: unknown
+      }>
+      if (
+        newer.some(
+          (event) => event.type === 'status' && event['state'] === 'idle',
+        )
+      ) {
+        turnTwo = newer
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    expect(turnTwo.length).toBeGreaterThan(0)
+    const resultFor = (callId: string) =>
+      turnTwo.find(
+        (event) =>
+          event.type === 'tool_result' && event['callId'] === callId,
+      )
+    const linksResult = resultFor('call-links')
+    expect(linksResult?.['isError']).toBe(false)
+    const links = JSON.parse(String(linksResult?.['text'])) as {
+      groups: Array<{ pattern: string; count: number }>
+    }
+    expect(links.groups).toContainEqual(
+      expect.objectContaining({
+        pattern: 'https://example.com/notice/{id}',
+        count: 2,
+      }),
+    )
+    const domResult = resultFor('call-read-dom')
+    expect(domResult?.['isError']).toBe(false)
+    expect(JSON.parse(String(domResult?.['text']))).toMatchObject({
+      found: true,
+      html: '<div class="item">A</div>',
+    })
+    const nextResult = resultFor('call-next')
+    expect(nextResult?.['isError']).toBe(false)
+    const next = JSON.parse(String(nextResult?.['text'])) as {
+      snapshotId: string
+      parentSnapshotId: string
+      purpose: string
+      overview: { finalUrl: string }
+    }
+    expect(next.snapshotId).not.toBe(snapshotId)
+    expect(next.parentSnapshotId).toBe(snapshotId)
+    expect(next.purpose).toBe('confirm landing page')
+    expect(next.overview.finalUrl).toBe('https://example.com/notice/1')
+  })
+
 })
 
 interface FakeInspectListener {
@@ -1067,6 +1192,8 @@ interface FakeInspectPage {
   setUrl(url: string): void
   title(): Promise<string>
   goto(url: string): Promise<null>
+  evaluate(fn: unknown, arg?: unknown): Promise<unknown>
+  setEvaluationResult(value: unknown): void
   waitForTimeout(ms: number): Promise<void>
   on(event: string, handler: FakeInspectListener): void
   off(event: string, handler: FakeInspectListener): void
@@ -1093,9 +1220,17 @@ interface FakeInspectSession {
   userDataDir?: string
 }
 
-function fakeInspectPage(): FakeInspectPage {
+function fakeInspectPage(initialEvaluation?: unknown): FakeInspectPage {
   let url = 'about:blank'
   let closed = false
+  let evaluation: unknown = initialEvaluation ?? {
+    title: '公告列表',
+    html: '',
+    visibleText: '',
+    links: [],
+    blocks: [],
+    controls: [],
+  }
   const page: FakeInspectPage = {
     url: () => url,
     setUrl: (next) => {
@@ -1105,6 +1240,10 @@ function fakeInspectPage(): FakeInspectPage {
     goto: async (next) => {
       url = next
       return null
+    },
+    evaluate: async () => evaluation,
+    setEvaluationResult: (value) => {
+      evaluation = value
     },
     waitForTimeout: async () => undefined,
     on: () => undefined,
@@ -1124,6 +1263,7 @@ class FakeInspectBrowserManager {
   }> = []
   readonly releaseCalls: string[] = []
   readonly sessions = new Map<string, FakeInspectSession>()
+  nextEvaluation?: unknown
 
   async acquire(
     key: string,
@@ -1136,7 +1276,7 @@ class FakeInspectBrowserManager {
     const context: FakeInspectContext = {
       pages: () => contextPages,
       newPage: async () => {
-        const page = fakeInspectPage()
+        const page = fakeInspectPage(this.nextEvaluation)
         contextPages.push(page)
         return page
       },
