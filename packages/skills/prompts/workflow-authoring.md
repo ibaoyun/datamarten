@@ -19,7 +19,10 @@ the transactional editing tools as the only write path.
    transition table; the landing workflow resets the transition cursor and
    loops one row at a time with collected-marker existence checks, LLM HTML
    analysis, merge into the confirmed result schema, and collected marking.
-   Confirm the result table schema first when planning a new collection flow.
+   Confirm the result table schema and identify the entry page role (capture a
+   local page snapshot, analyze it locally, and save an entry probe report)
+   before planning a new collection flow. For a landing-page entry, skip the
+   transition table/workflow and run main -> landing_collect directly.
    The planner generates this blueprint and provisions tables automatically;
    focused edits keep the existing workflow structure.
 3. Search the catalog only for the capability groups the blueprint stages need.

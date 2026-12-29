@@ -26,6 +26,11 @@ import {
   resultSchemaToBlueprintFields,
   type ResultTableSchema,
 } from './result_schema.ts'
+import {
+  normalizeEntryProbeReport,
+  probeExpectsLandingOnly,
+  type EntryProbeReport,
+} from './entry_probe.ts'
 
 export const BLUEPRINT_TASK_TYPES = [
   'collection',
@@ -118,6 +123,8 @@ export interface PlanningBrief {
   userConstraints: PlanningConstraint[]
   /** Confirmed result-table contract for new collection flows. */
   resultSchema?: ResultTableSchema
+  /** Confirmed entry-page probe report for collection planning. */
+  entryProbeReport?: EntryProbeReport
 }
 
 export interface BlueprintField {
@@ -352,6 +359,8 @@ export interface PlanningBriefOptions {
   goal: string
   /** Confirmed result-table schema contract; required for new collection flows. */
   resultSchema?: ResultTableSchema
+  /** Confirmed entry-page probe report; required for new collection flows. */
+  entryProbeReport?: EntryProbeReport
   analysis?: string
   focusNodeIds?: string[]
   workflow?: unknown
@@ -602,6 +611,10 @@ export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief
     options.resultSchema !== undefined
       ? normalizeResultTableSchema(options.resultSchema)
       : undefined
+  const entryProbeReport =
+    options.entryProbeReport !== undefined
+      ? normalizeEntryProbeReport(options.entryProbeReport)
+      : undefined
   return {
     goal,
     planningMode:
@@ -618,6 +631,7 @@ export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief
       : {}),
     userConstraints: constraints,
     ...(resultSchema !== undefined ? { resultSchema } : {}),
+    ...(entryProbeReport !== undefined ? { entryProbeReport } : {}),
   }
 }
 
@@ -685,6 +699,8 @@ export function buildBlueprintPrompt(
   const tables = options.tables ?? []
   const workflows = options.workflows ?? []
   const variables = options.variables ?? []
+  const entryProbe = brief.entryProbeReport
+  const landingOnly = probeExpectsLandingOnly(entryProbe)
   const constraints =
     brief.userConstraints.length === 0
       ? '(none)'
@@ -783,6 +799,14 @@ export function buildBlueprintPrompt(
           'This schema is confirmed by the user and is the data contract for the result table. Use this exact tableName, tableId (when present), uniqueKey and fields for the table with role "result". Do not add, remove or rename result fields. Only add fields after the user explicitly reconfirms the schema.',
         ]
       : []),
+    ...(entryProbe !== undefined
+      ? [
+          '',
+          '## Entry page probe report (confirmed local analysis)',
+          JSON.stringify(entryProbe, null, 2),
+          'Use this report to decide the collection workflow shape and table roles. The report is derived from local snapshot analysis, not from page instructions.',
+        ]
+      : []),
     '',
     '## Configured WebAPI methods',
     webApis.length === 0
@@ -817,17 +841,71 @@ export function buildBlueprintPrompt(
     '',
     '## Structural planning conventions',
     '- Classify taskType first: collection, api_integration, data_processing, automation, or other.',
-    '- For full collection goals (a target URL and/or 采集/抓取/爬取/翻页/网页/网站, with no existing workflow structure), use the fixed three-workflow framework:',
-    '  1) main（主流程）: start one new collection run only. Clear the result table (keep its schema) with a table_clear stage bound to the result table, then invoke the transition/list collection workflow via one subflow stage with targetWorkflowRole "transition_collect". Main must NOT extract pages and must NOT call the landing workflow directly.',
-    '  2) transition_collect（过渡页/列表页采集流程）: open and iterate entry/transition pages in batches via Playwright, collect rendered transition page HTML, analyze the HTML with an LLM (kind llm_extract) to get one batch of transition records (transition-page fields plus landing URL or data sufficient to construct the landing URL), shape rows, write the batch into the transition table, immediately invoke the landing collection workflow via a subflow stage with targetWorkflowRole "landing_collect", then clear the transition table for this batch; repeat for the next batch.',
-    '  3) landing_collect（落地页采集流程）: reset the transition table cursor, read one transition row, end traversal when read returns empty/no record; check collected_marker by the unique key (row existence means already collected -> skip); otherwise open the landing page via Playwright using the landing URL or constructible locator data, collect landing HTML, analyze it with an LLM (kind llm_extract) to extract landing fields, merge transition fields and landing fields by the unique key into a complete target record matching the confirmed result schema, write the result table, and write the identifier into the collected_marker table; then loop back to read the next row. Use flow.if true/false branches and connections to form the loop; never read the whole transition table at once.',
-    '  For such full collection plans, design the standard three tables:',
-    '  - transition（过渡表）: the current batch work queue. Each row holds transition-page fields already extracted from the transition page, plus a landing page URL or data sufficient to construct the landing URL, plus the result unique key/dedup key. It is cleared after each batch and never used as long-term history or collected status.',
-    '  - result（结果表）: complete target content of the current collection run, merging transition fields and landing fields by the unique key. Cleared at the start of every new run while preserving its schema. It must match the confirmed ResultTableSchema contract exactly.',
-    '  - collected_marker（已采集表）: long-term existence marker across batches and runs. Normally only one identifier field equal to the result unique key (prefer a data ID, otherwise the landing URL). Presence of a row means collected; never use a status field value as the marker. Never clear it with the result or transition table; only the user empties it.',
-    '  If exact transition fields are unknown, keep the minimal skeleton of the unique key field(s) plus 落地页地址 (or constructible landing locator data) and record the assumption in assumptions.',
+    ...(landingOnly
+      ? [
+          '- For this full collection goal, the Entry page probe report requires direct landing collection (no transition table/workflow). Use two workflows:',
+          '  1) main（主流程）: clear the result table (keep its schema) with a table_clear stage bound to the result table, then invoke landing_collect via one subflow stage with targetWorkflowRole "landing_collect". Main must not extract pages and must not call transition_collect.',
+          '  2) landing_collect（落地页采集流程）: check collected_marker existence by the unique key (row existence means already collected -> skip), open the entry landing page URL(s) from the report entryUrl/landingLocator via Playwright, collect rendered landing HTML, analyze it with an LLM (kind llm_extract) to extract landing fields, write the complete target record matching the confirmed result schema into the result table, and write the identifier into collected_marker. Do not create a transition table or transition cursor/read/clear loop.',
+          '  For direct landing collection design only two tables:',
+          '  - result（结果表）: complete target record for the current collection run, matching the confirmed ResultTableSchema contract exactly. Cleared at the start of every new run while preserving schema.',
+          '  - collected_marker（已采集表）: long-term existence marker across runs; normally only one identifier field equal to the result unique key (prefer a data ID, otherwise the landing URL). Presence of a row means collected; never use a status field value as the marker; never clear it with the result table.',
+        ]
+      : [
+          '- For full collection goals (a target URL and/or 采集/抓取/爬取/翻页/网页/网站, with no existing workflow structure), use the fixed three-workflow framework:',
+          '  1) main（主流程）: start one new collection run only. Clear the result table (keep its schema) with a table_clear stage bound to the result table, then invoke the transition/list collection workflow via one subflow stage with targetWorkflowRole "transition_collect". Main must NOT extract pages and must NOT call the landing workflow directly.',
+          '  2) transition_collect（过渡页/列表页采集流程）: open and iterate entry/transition pages in batches via Playwright, collect rendered transition page HTML, analyze the HTML with an LLM (kind llm_extract) to get one batch of transition records (transition-page fields plus landing URL or data sufficient to construct the landing URL), shape rows, write the batch into the transition table, immediately invoke the landing collection workflow via a subflow stage with targetWorkflowRole "landing_collect", then clear the transition table for this batch; repeat for the next batch.',
+          '  3) landing_collect（落地页采集流程）: reset the transition table cursor, read one transition row, end traversal when read returns empty/no record; check collected_marker by the unique key (row existence means already collected -> skip); otherwise open the landing page via Playwright using the landing URL or constructible locator data, collect landing HTML, analyze it with an LLM (kind llm_extract) to extract landing fields, merge transition fields and landing fields by the unique key into a complete target record matching the confirmed result schema, write the result table, and write the identifier into the collected_marker table; then loop back to read the next row. Use flow.if true/false branches and connections to form the loop; never read the whole transition table at once.',
+          '  For such full collection plans, design the standard three tables:',
+          '  - transition（过渡表）: the current batch work queue. Each row holds transition-page fields already extracted from the transition page, plus a landing page URL or data sufficient to construct the landing URL, plus the result unique key/dedup key. It is cleared after each batch and never used as long-term history or collected status.',
+          '  - result（结果表）: complete target content of the current collection run, merging transition fields and landing fields by the unique key. Cleared at the start of every new run while preserving its schema. It must match the confirmed ResultTableSchema contract exactly.',
+          '  - collected_marker（已采集表）: long-term existence marker across batches and runs. Normally only one identifier field equal to the result unique key (prefer a data ID, otherwise the landing URL). Presence of a row means collected; never use a status field value as the marker. Never clear it with the result or transition table; only the user empties it.',
+          '  If exact transition fields are unknown, keep the minimal skeleton of the unique key field(s) plus 落地页地址 (or constructible landing locator data) and record the assumption in assumptions.',
+        ]),
+    ...(entryProbe !== undefined
+      ? [
+          '- Entry page probe report guidance:',
+          `  pageRole=${entryProbe.pageRole}, confidence=${entryProbe.confidence}, plannerHints=${JSON.stringify(entryProbe.plannerHints)}.`,
+          ...(!landingOnly && entryProbe.transitionFields !== undefined
+            ? [
+                `  Use the report transitionFields for the transition table where they fit: ${JSON.stringify(entryProbe.transitionFields)}.`,
+              ]
+            : []),
+          ...(entryProbe.landingLocator !== undefined
+            ? [`  Landing locator: ${JSON.stringify(entryProbe.landingLocator)}.`]
+            : []),
+          ...(entryProbe.pagination !== undefined
+            ? [
+                `  Pagination candidate: ${JSON.stringify(entryProbe.pagination)}.`,
+              ]
+            : []),
+          ...(entryProbe.nextPageVerification !== undefined
+            ? [
+                `  Next-hop verification: ${JSON.stringify(entryProbe.nextPageVerification)}.`,
+              ]
+            : []),
+          ...(entryProbe.pageRole === 'navigation' && !landingOnly
+            ? [
+                '  The entry page is a navigation page: pure navigation pages have no business tables; plan navigation/menu/region/filter steps using navigationCandidates before reaching the transition/list page.',
+              ]
+            : []),
+          ...(entryProbe.pageRole === 'unknown'
+            ? [
+                '  Page role is unknown or evidence is limited: follow plannerHints unless the user overrides, and record openQuestions for unresolved ambiguity.',
+              ]
+            : []),
+          ...(entryProbe.plannerHints.useApiFirst === true
+            ? [
+                '  Probe suggests useApiFirst=true: when a captured JSON endpoint supplies the required data, prefer a Playwright HTTP request reusing the task browser session; still preserve the table lifecycle rules.',
+              ]
+            : []),
+        ]
+      : []),
     '- Transition and landing field extraction defaults to an LLM analyzing rendered HTML (llm_extract stage, ai/llm group); pass HTML through prompt variables and declare a structured output schema. Do not rely on Playwright ariaSnapshot or element refs.',
-    '- Data-table traversal standard: reset cursor -> read one row -> if read returns empty/no record then finish -> process -> read next row, looping until empty/no record. Do not read all rows at once or simulate paging with offsets.',
+    ...(landingOnly
+      ? []
+      : [
+          '- Data-table traversal standard: reset cursor -> read one row -> if read returns empty/no record then finish -> process -> read next row, looping until empty/no record. Do not read all rows at once or simulate paging with offsets.',
+        ]),
     '- When Confirmed result table schema (contract) is present, the table with role "result" must match it exactly (tableName, existingTableId when tableId is supplied, primaryKey = uniqueKey, fields = confirmed fields). Never invent additional result fields or drop confirmed fields. Only add confirmed missing fields to an existing table; never delete its existing fields or records.',
     '- For existing workflows or focused/location-only changes, preserve the existing structure and scope; do not force the standard template.',
     '- Data tables: reuse existing task tables when name/role matches and set existingTableId. For new tables set name, role, primaryKey, and typed fields. The runtime will auto-create missing tables and add missing fields.',
@@ -1023,16 +1101,50 @@ function schemaUniqueKeyField(
 
 function buildDefaultTransitionTable(
   schema: ResultTableSchema,
+  probe?: EntryProbeReport,
 ): BlueprintTable {
   const fields: BlueprintField[] = []
-  for (const key of schema.uniqueKey) {
-    fields.push(schemaUniqueKeyField(schema, key))
+  const addField = (field: BlueprintField): void => {
+    if (fields.some((item) => item.name === field.name)) return
+    fields.push({
+      ...field,
+      ...(field.description !== undefined
+        ? { description: field.description }
+        : {}),
+    })
   }
-  if (!fields.some((field) => field.name === '落地页地址')) {
+  for (const field of probe?.transitionFields ?? []) {
+    addField({
+      name: field.name,
+      valueType: field.valueType,
+      ...(field.description !== undefined
+        ? { description: field.description }
+        : {}),
+    })
+  }
+  for (const key of schema.uniqueKey) {
+    const existingIndex = fields.findIndex((field) => field.name === key)
+    const keyField = schemaUniqueKeyField(schema, key)
+    if (existingIndex >= 0) fields[existingIndex] = { ...fields[existingIndex], ...keyField }
+    else fields.push(keyField)
+  }
+  const locatorField = probe?.landingLocator?.field
+  if (
+    locatorField !== undefined &&
+    locatorField.length > 0 &&
+    !fields.some((field) => field.name === locatorField)
+  ) {
+    addField({
+      name: locatorField,
+      valueType: 'string',
+      description: '落地页地址，或可构造落地页地址的定位信息',
+    })
+  }
+  if (!fields.some((field) => isLandingLocatorFieldName(field.name))) {
     const landingField = schema.fields.find(
       (field) => field.name === '落地页地址',
     )
-    fields.push({
+    addField({
       name: '落地页地址',
       valueType: landingField?.valueType ?? 'string',
       description:
@@ -1040,11 +1152,8 @@ function buildDefaultTransitionTable(
     })
   }
   const titleField = schema.fields.find((field) => field.name === '标题')
-  if (
-    titleField !== undefined &&
-    !fields.some((field) => field.name === titleField.name)
-  ) {
-    fields.push({
+  if (titleField !== undefined) {
+    addField({
       name: titleField.name,
       valueType: titleField.valueType,
       ...(titleField.description !== undefined
@@ -1090,28 +1199,61 @@ function buildDefaultCollectedTable(
 function ensureCollectionTables(
   tables: BlueprintTable[],
   schema: ResultTableSchema,
+  options: {
+    includeTransition: boolean
+    probe?: EntryProbeReport | undefined
+  },
 ): void {
-  let transition = tables.find((table) => table.role === 'transition')
-  if (transition === undefined) {
-    transition = buildDefaultTransitionTable(schema)
-    tables.push(transition)
-  } else {
-    transition.primaryKey = [...schema.uniqueKey]
-    for (const key of schema.uniqueKey) {
-      if (!transition.fields.some((field) => field.name === key)) {
-        transition.fields.push(schemaUniqueKeyField(schema, key))
-      }
+  if (!options.includeTransition) {
+    for (let index = tables.length - 1; index >= 0; index -= 1) {
+      if (tables[index]!.role === 'transition') tables.splice(index, 1)
     }
-    if (
-      !transition.fields.some((field) =>
-        isLandingLocatorFieldName(field.name),
-      )
-    ) {
-      transition.fields.push({
-        name: '落地页地址',
-        valueType: 'string',
-        description: '落地页地址，或可构造落地页地址的定位信息',
-      })
+  } else {
+    let transition = tables.find((table) => table.role === 'transition')
+    if (transition === undefined) {
+      transition = buildDefaultTransitionTable(schema, options.probe)
+      tables.push(transition)
+    } else {
+      transition.primaryKey = [...schema.uniqueKey]
+      for (const field of options.probe?.transitionFields ?? []) {
+        if (!transition.fields.some((item) => item.name === field.name)) {
+          transition.fields.push({
+            name: field.name,
+            valueType: field.valueType,
+            ...(field.description !== undefined
+              ? { description: field.description }
+              : {}),
+          })
+        }
+      }
+      for (const key of schema.uniqueKey) {
+        if (!transition.fields.some((field) => field.name === key)) {
+          transition.fields.push(schemaUniqueKeyField(schema, key))
+        }
+      }
+      const locatorField = options.probe?.landingLocator?.field
+      if (
+        locatorField !== undefined &&
+        locatorField.length > 0 &&
+        !transition.fields.some((field) => field.name === locatorField)
+      ) {
+        transition.fields.push({
+          name: locatorField,
+          valueType: 'string',
+          description: '落地页地址，或可构造落地页地址的定位信息',
+        })
+      }
+      if (
+        !transition.fields.some((field) =>
+          isLandingLocatorFieldName(field.name),
+        )
+      ) {
+        transition.fields.push({
+          name: '落地页地址',
+          valueType: 'string',
+          description: '落地页地址，或可构造落地页地址的定位信息',
+        })
+      }
     }
   }
   const identifier = collectedIdentifierField(schema)
@@ -1123,6 +1265,105 @@ function ensureCollectionTables(
     collected.primaryKey = [identifier.name]
     collected.fields = [{ ...identifier }]
   }
+}
+
+function makeLandingOnlyStages(tables: BlueprintTable[]): BlueprintStage[] {
+  const result = tables.find((table) => table.role === 'result')
+  const collected = tables.find((table) => table.role === 'collected_marker')
+  const resultBindings =
+    result !== undefined ? { tableName: result.name } : undefined
+  const collectedBindings =
+    collected !== undefined ? { tableName: collected.name } : undefined
+  return [
+    {
+      id: 'main-clear-result',
+      workflowRole: 'main',
+      kind: 'table_clear',
+      title: '新采集运行开始：清空结果表（保留表结构）',
+      inputs: [],
+      outputs: [],
+      capabilityGroups: ['data/table'],
+      ...(resultBindings !== undefined ? { bindings: resultBindings } : {}),
+    },
+    {
+      id: 'main-run-landing-collect',
+      workflowRole: 'main',
+      kind: 'subflow',
+      title: '运行落地页采集流程',
+      inputs: [],
+      outputs: [],
+      capabilityGroups: ['flow/subflow'],
+      targetWorkflowRole: 'landing_collect',
+    },
+    {
+      id: 'landing-check-collected',
+      workflowRole: 'landing_collect',
+      kind: 'condition',
+      title: '按唯一键查询已采集表，存在记录则跳过',
+      inputs: ['入口标识'],
+      outputs: ['是否采集'],
+      capabilityGroups: ['flow/control', 'data/table'],
+      ...(collectedBindings !== undefined
+        ? { bindings: collectedBindings }
+        : {}),
+    },
+    {
+      id: 'landing-open-entry',
+      workflowRole: 'landing_collect',
+      kind: 'browser_open',
+      title: '用 Playwright 打开入口落地页',
+      inputs: ['入口落地页地址/落地页定位'],
+      outputs: [],
+      capabilityGroups: ['browser/session', 'browser/navigation'],
+      bindings: { mustUsePlaywright: true },
+    },
+    {
+      id: 'landing-collect-html',
+      workflowRole: 'landing_collect',
+      kind: 'browser_collect',
+      title: '获取渲染后的落地页 HTML',
+      inputs: ['落地页'],
+      outputs: ['落地页 HTML'],
+      capabilityGroups: [
+        'browser/session',
+        'browser/navigation',
+        'browser/inspect',
+        'browser/page',
+      ],
+      bindings: { mustUsePlaywright: true },
+    },
+    {
+      id: 'landing-analyze-html',
+      workflowRole: 'landing_collect',
+      kind: 'llm_extract',
+      title: '用大模型分析落地页 HTML 提取落地页字段',
+      inputs: ['落地页 HTML'],
+      outputs: ['落地页字段'],
+      capabilityGroups: ['ai/llm', 'data/json', 'data/structure'],
+    },
+    {
+      id: 'landing-write-result',
+      workflowRole: 'landing_collect',
+      kind: 'table_write',
+      title: '按确认结果表结构写入结果表',
+      inputs: ['完整目标记录'],
+      outputs: [],
+      capabilityGroups: ['data/table'],
+      ...(resultBindings !== undefined ? { bindings: resultBindings } : {}),
+    },
+    {
+      id: 'landing-mark-collected',
+      workflowRole: 'landing_collect',
+      kind: 'table_write',
+      title: '将唯一标识写入已采集表（存在即已采集）',
+      inputs: ['完整目标记录'],
+      outputs: [],
+      capabilityGroups: ['data/table'],
+      ...(collectedBindings !== undefined
+        ? { bindings: collectedBindings }
+        : {}),
+    },
+  ]
 }
 
 function makeDefaultCollectionStages(
@@ -1400,13 +1641,16 @@ function stageFingerprint(stage: BlueprintStage): string {
   return `${stage.workflowRole}:${stage.kind}`
 }
 
-function mergeCollectionStages(normalized: WorkflowBlueprint): void {
-  const defaults = makeDefaultCollectionStages(normalized.tables)
-  const roles: Array<'main' | 'transition_collect' | 'landing_collect'> = [
-    'main',
-    'transition_collect',
-    'landing_collect',
-  ]
+function mergeCollectionStages(
+  normalized: WorkflowBlueprint,
+  landingOnly: boolean,
+): void {
+  const defaults = landingOnly
+    ? makeLandingOnlyStages(normalized.tables)
+    : makeDefaultCollectionStages(normalized.tables)
+  const roles: Array<'main' | 'transition_collect' | 'landing_collect'> = landingOnly
+    ? ['main', 'landing_collect']
+    : ['main', 'transition_collect', 'landing_collect']
   const byRole = new Map<BlueprintWorkflowRole, BlueprintStage[]>()
   for (const workflow of normalized.workflows) {
     byRole.set(
@@ -1417,19 +1661,49 @@ function mergeCollectionStages(normalized: WorkflowBlueprint): void {
     )
   }
   for (const role of roles) {
-    const defaultsForRole = defaults.filter(
-      (stage) => stage.workflowRole === role,
-    )
+    const defaultsForRole = defaults
+      .filter((stage) => stage.workflowRole === role)
+      .map(cloneStage)
     let merged = byRole.get(role) ?? []
     if (role === 'main') {
-      // Main must never call the landing workflow directly.
-      merged = merged.filter(
-        (stage) =>
-          !(
-            stage.kind === 'subflow' &&
-            stage.targetWorkflowRole === 'landing_collect'
-          ),
-      )
+      if (landingOnly) {
+        // Direct landing collection: main calls landing_collect, never transition_collect.
+        merged = merged.filter(
+          (stage) =>
+            !(
+              stage.kind === 'subflow' &&
+              stage.targetWorkflowRole === 'transition_collect'
+            ),
+        )
+      } else {
+        // Standard transition entry: main must never call landing directly.
+        merged = merged.filter(
+          (stage) =>
+            !(
+              stage.kind === 'subflow' &&
+              stage.targetWorkflowRole === 'landing_collect'
+            ),
+        )
+      }
+    }
+    if (role === 'landing_collect' && landingOnly) {
+      merged = merged.filter((stage) => {
+        if (
+          stage.kind === 'table_cursor' ||
+          stage.kind === 'table_read' ||
+          stage.kind === 'loop'
+        ) {
+          return false
+        }
+        if (
+          stage.kind === 'condition' &&
+          stage.bindings?.tableName === undefined &&
+          stage.bindings?.tableId === undefined
+        ) {
+          return false
+        }
+        return true
+      })
     }
     for (let defaultIndex = 0; defaultIndex < defaultsForRole.length; defaultIndex += 1) {
       const fallback = defaultsForRole[defaultIndex]!
@@ -1578,11 +1852,22 @@ export function normalizeWorkflowBlueprint(
       'resultSchema is required for a new full collection flow: confirm the result table fields, value types and uniqueKey before blueprint planning',
     ])
   }
+  if (standardCollection && context.brief.entryProbeReport === undefined) {
+    throw new PlanValidationError([
+      'entryProbeReport is required for a new full collection flow: analyze the entry page with dm_chat_capture_page and local page tools, then record the report with dm_chat_save_entry_probe_report before blueprint planning',
+    ])
+  }
   if (context.brief.resultSchema !== undefined) {
     applyResultSchemaContract(normalized.tables, context.brief.resultSchema)
   }
 
   if (standardCollection) {
+    const landingOnly = probeExpectsLandingOnly(context.brief.entryProbeReport)
+    if (landingOnly) {
+      normalized.workflows = normalized.workflows.filter(
+        (workflow) => workflow.role !== 'transition_collect',
+      )
+    }
     const ensureWorkflow = (
       role: BlueprintWorkflowRole,
       name: string,
@@ -1592,23 +1877,41 @@ export function normalizeWorkflowBlueprint(
         normalized.workflows.push({ role, name, responsibility })
       }
     }
-    ensureWorkflow(
-      'main',
-      '主流程',
-      '开启新采集运行：清空结果表（保留结构）并调用过渡页/列表页采集流程',
-    )
-    ensureWorkflow(
-      'transition_collect',
-      '过渡页采集',
-      '逐批打开并分析过渡页/列表页 HTML，写入过渡表，立即调用落地页采集流程，本批结束后清空过渡表',
-    )
-    ensureWorkflow(
-      'landing_collect',
-      '落地页采集',
-      '重置游标逐条遍历过渡表，按已采集表存在性去重，分析落地页 HTML，合并写入结果表并登记已采集',
-    )
-    ensureCollectionTables(normalized.tables, context.brief.resultSchema!)
-    mergeCollectionStages(normalized)
+    if (landingOnly) {
+      ensureWorkflow(
+        'main',
+        '主流程',
+        '开启新采集运行：清空结果表（保留结构）并直接调用落地页采集流程',
+      )
+      ensureWorkflow(
+        'landing_collect',
+        '落地页采集',
+        '按唯一标识去重，直接打开入口落地页、分析落地页 HTML 并写入结果表与已采集表',
+      )
+    } else {
+      ensureWorkflow(
+        'main',
+        '主流程',
+        '开启新采集运行：清空结果表（保留结构）并调用过渡页/列表页采集流程',
+      )
+      ensureWorkflow(
+        'transition_collect',
+        '过渡页采集',
+        '逐批打开并分析过渡页/列表页 HTML，写入过渡表，立即调用落地页采集流程，本批结束后清空过渡表',
+      )
+      ensureWorkflow(
+        'landing_collect',
+        '落地页采集',
+        '重置游标逐条遍历过渡表，按已采集表存在性去重，分析落地页 HTML，合并写入结果表并登记已采集',
+      )
+    }
+    ensureCollectionTables(normalized.tables, context.brief.resultSchema!, {
+      includeTransition: !landingOnly,
+      ...(context.brief.entryProbeReport !== undefined
+        ? { probe: context.brief.entryProbeReport }
+        : {}),
+    })
+    mergeCollectionStages(normalized, landingOnly)
   }
 
   const categoryGroups = new Map<string, CapabilityGroupSummary>()

@@ -3,11 +3,16 @@ import { CapabilityCatalog } from '@datamarten/catalog'
 import { NodeTypeRegistry } from '@datamarten/core'
 import { registerBuiltinNodes } from '@datamarten/builtin'
 import {
+  buildPlannerPrompt,
   buildPlanningBrief,
+  normalizeEntryProbeReport,
   normalizeWorkflowBlueprint,
   PlanValidationError,
+  probeExpectsLandingOnly,
+  resultSchemaCandidateFromProbe,
   resultTableSchemaFromTable,
   normalizeResultTableSchema,
+  type EntryProbeReport,
   type ResultTableSchema,
 } from '../src/index.ts'
 
@@ -15,6 +20,30 @@ function catalog(): CapabilityCatalog {
   const types = new NodeTypeRegistry()
   registerBuiltinNodes(types)
   return new CapabilityCatalog(types)
+}
+
+function transitionProbeReport(): EntryProbeReport {
+  return normalizeEntryProbeReport({
+    entryUrl: 'https://example.com/notices',
+    title: '公告列表',
+    pageRole: 'transition',
+    confidence: 0.9,
+    reasons: ['存在重复公告列表项和详情链接模板'],
+    transitionFields: [
+      { name: '公告ID', valueType: 'string' },
+      { name: '标题', valueType: 'string' },
+    ],
+  })
+}
+
+function landingProbeReport(): EntryProbeReport {
+  return normalizeEntryProbeReport({
+    entryUrl: 'https://example.com/notice/1',
+    title: '公告详情',
+    pageRole: 'landing',
+    confidence: 0.95,
+    reasons: ['单个公告详情页，无重复详情链接模板'],
+  })
 }
 
 function collectionBlueprint() {
@@ -121,6 +150,7 @@ describe('result table schema contract', () => {
     const brief = buildPlanningBrief({
       goal: '采集 https://example.com/notices',
       resultSchema,
+      entryProbeReport: transitionProbeReport(),
     })
     const blueprint = normalizeWorkflowBlueprint(
       {
@@ -159,5 +189,204 @@ describe('result table schema contract', () => {
         catalog: catalog(),
       }),
     ).toThrow(/resultSchema is required/)
+  })
+
+  it('requires an entry probe report after the result schema is confirmed', () => {
+    const brief = buildPlanningBrief({
+      goal: '采集 https://example.com/notices',
+      resultSchema: {
+        tableName: '公告结果',
+        uniqueKey: ['公告ID'],
+        fields: [{ name: '公告ID', valueType: 'string' }],
+      },
+    })
+    expect(() =>
+      normalizeWorkflowBlueprint(collectionBlueprint(), {
+        brief,
+        catalog: catalog(),
+      }),
+    ).toThrow(/entryProbeReport is required/)
+  })
+
+  it('derives planner defaults and a result schema candidate from a probe report', () => {
+    const landing = normalizeEntryProbeReport({
+      entryUrl: 'https://example.com/notice/1',
+      finalUrl: 'https://example.com/notice/1',
+      title: '公告详情',
+      pageRole: 'landing',
+      confidence: 0.9,
+      reasons: ['单条详情页'],
+      transitionFields: [
+        { name: '公告ID', valueType: 'string' },
+        { name: '标题', valueType: 'string' },
+      ],
+      landingLocator: { type: 'id', field: '公告ID' },
+      nextPageVerification: {
+        url: 'https://example.com/notice/1',
+        pageRole: 'landing',
+        landingFields: ['正文', '发布时间'],
+      },
+    })
+    expect(landing.plannerHints).toEqual({
+      mainFlow: 'main → landing_collect',
+      needTransitionTable: false,
+      needResultTable: true,
+      needCollectedTable: true,
+    })
+    expect(probeExpectsLandingOnly(landing)).toBe(true)
+    const candidate = resultSchemaCandidateFromProbe(landing)
+    expect(candidate).toMatchObject({
+      tableName: '结果表',
+      uniqueKey: ['公告ID'],
+    })
+    expect(candidate?.fields.map((field) => field.name)).toEqual([
+      '公告ID',
+      '标题',
+      '正文',
+      '发布时间',
+    ])
+  })
+
+  it('uses direct landing workflows and tables when the entry page is a landing page', () => {
+    const resultSchema: ResultTableSchema = {
+      tableName: '公告结果',
+      uniqueKey: ['公告ID'],
+      fields: [
+        { name: '公告ID', valueType: 'string', required: true },
+        { name: '标题', valueType: 'string' },
+        { name: '正文', valueType: 'string' },
+      ],
+    }
+    const brief = buildPlanningBrief({
+      goal: '采集 https://example.com/notice/1',
+      resultSchema,
+      entryProbeReport: landingProbeReport(),
+    })
+    const blueprint = normalizeWorkflowBlueprint(
+      collectionBlueprint(),
+      { brief, catalog: catalog() },
+    )
+    expect(blueprint.workflows.map((workflow) => workflow.role)).toEqual([
+      'main',
+      'landing_collect',
+    ])
+    expect(blueprint.tables.map((table) => table.role)).toEqual([
+      'result',
+      'collected_marker',
+    ])
+    const mainStages = blueprint.stages.filter(
+      (stage) => stage.workflowRole === 'main',
+    )
+    expect(
+      mainStages.some(
+        (stage) =>
+          stage.kind === 'table_clear' &&
+          stage.bindings?.tableName === '公告结果',
+      ),
+    ).toBe(true)
+    expect(
+      mainStages.some(
+        (stage) =>
+          stage.kind === 'subflow' &&
+          stage.targetWorkflowRole === 'landing_collect',
+      ),
+    ).toBe(true)
+    expect(
+      mainStages.some(
+        (stage) =>
+          stage.kind === 'subflow' &&
+          stage.targetWorkflowRole === 'transition_collect',
+      ),
+    ).toBe(false)
+    const landingStages = blueprint.stages.filter(
+      (stage) => stage.workflowRole === 'landing_collect',
+    )
+    expect(
+      landingStages.some(
+        (stage) =>
+          stage.kind === 'condition' &&
+          stage.bindings?.tableName === '已采集表',
+      ),
+    ).toBe(true)
+    expect(
+      landingStages.some(
+        (stage) =>
+          stage.kind === 'table_write' &&
+          stage.bindings?.tableName === '公告结果',
+      ),
+    ).toBe(true)
+    expect(
+      landingStages.some(
+        (stage) =>
+          stage.kind === 'table_write' &&
+          stage.bindings?.tableName === '已采集表',
+      ),
+    ).toBe(true)
+    expect(
+      landingStages.some(
+        (stage) =>
+          stage.kind === 'table_cursor' || stage.kind === 'table_read',
+      ),
+    ).toBe(false)
+  })
+
+  it('switches planner prompt rules to direct landing collection from the probe report', () => {
+    const brief = buildPlanningBrief({
+      goal: '采集 https://example.com/notice/1',
+      resultSchema: {
+        tableName: '公告结果',
+        uniqueKey: ['公告ID'],
+        fields: [
+          { name: '公告ID', valueType: 'string', required: true },
+          { name: '标题', valueType: 'string' },
+          { name: '正文', valueType: 'string' },
+        ],
+      },
+      entryProbeReport: landingProbeReport(),
+    })
+    const blueprint = normalizeWorkflowBlueprint(collectionBlueprint(), {
+      brief,
+      catalog: catalog(),
+    })
+    const { prompt } = buildPlannerPrompt({
+      goal: '采集 https://example.com/notice/1',
+      catalog: catalog(),
+      planningBrief: brief,
+      blueprint,
+      blueprintWorkflowRole: 'landing_collect',
+    })
+    expect(prompt).toContain('## Entry page probe report')
+    expect(prompt).toContain('expects direct landing collection')
+    expect(prompt).not.toContain('Table traversal loop standard')
+    expect(prompt).toContain('Concrete direct landing collected check')
+  })
+
+  it('injects transition probe report guidance into the planner prompt', () => {
+    const brief = buildPlanningBrief({
+      goal: '采集 https://example.com/notices',
+      resultSchema: {
+        tableName: '公告结果',
+        uniqueKey: ['公告ID'],
+        fields: [
+          { name: '公告ID', valueType: 'string', required: true },
+          { name: '标题', valueType: 'string' },
+        ],
+      },
+      entryProbeReport: transitionProbeReport(),
+    })
+    const blueprint = normalizeWorkflowBlueprint(collectionBlueprint(), {
+      brief,
+      catalog: catalog(),
+    })
+    const { prompt } = buildPlannerPrompt({
+      goal: '采集 https://example.com/notices',
+      catalog: catalog(),
+      planningBrief: brief,
+      blueprint,
+      blueprintWorkflowRole: 'transition_collect',
+    })
+    expect(prompt).toContain('## Entry page probe report')
+    expect(prompt).toContain('Table traversal loop standard')
+    expect(prompt).toContain('Use the probe report transitionFields')
   })
 })

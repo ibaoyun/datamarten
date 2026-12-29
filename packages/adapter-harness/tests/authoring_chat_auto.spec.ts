@@ -940,10 +940,25 @@ describe('Harness authoring chat auto apply', () => {
       ],
     })
     const { ctx, chat, task, dataDir } = await setup([
+      toolCall('call-load-page', 'dm_chat_load_resource_tools', {
+        groups: ['page'],
+      }),
       toolCall('call-schema', 'dm_chat_set_result_table_schema', {
         tableName: '公告结果',
         uniqueKey: ['公告ID'],
         fields: [
+          { name: '公告ID', valueType: 'string' },
+          { name: '公告标题', valueType: 'string' },
+          { name: '发布时间', valueType: 'datetime' },
+        ],
+      }),
+      toolCall('call-probe', 'dm_chat_save_entry_probe_report', {
+        entryUrl: 'https://example.com/notices',
+        title: '公告列表',
+        pageRole: 'transition',
+        confidence: 0.92,
+        reasons: ['存在重复公告列表项和详情链接模板'],
+        transitionFields: [
           { name: '公告ID', valueType: 'string' },
           { name: '公告标题', valueType: 'string' },
           { name: '发布时间', valueType: 'datetime' },
@@ -974,6 +989,20 @@ describe('Harness authoring chat auto apply', () => {
         uniqueKey: ['公告ID'],
       },
     })
+    const probeResult = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-probe',
+    )
+    expect(probeResult?.['isError']).toBe(false)
+    expect(JSON.parse(String(probeResult?.['text']))).toMatchObject({
+      ok: true,
+      entryProbeReport: {
+        pageRole: 'transition',
+        plannerHints: {
+          needTransitionTable: true,
+        },
+      },
+    })
     const planResult = events.find(
       (event) =>
         event.type === 'tool_result' && event['callId'] === 'call-plan',
@@ -996,9 +1025,13 @@ describe('Harness authoring chat auto apply', () => {
     const persisted = JSON.parse(
       await readFile(join(dataDir, 'authoring-chat.json'), 'utf8'),
     ) as {
-      sessions: Array<{ resultTableSchema?: { tableName?: string } }>
+      sessions: Array<{
+        resultTableSchema?: { tableName?: string }
+        entryProbeReport?: { pageRole?: string }
+      }>
     }
     expect(persisted.sessions[0]?.resultTableSchema?.tableName).toBe('公告结果')
+    expect(persisted.sessions[0]?.entryProbeReport?.pageRole).toBe('transition')
   })
 
   it('rejects collection planning before the result schema is confirmed', async () => {
@@ -1027,6 +1060,75 @@ describe('Harness authoring chat auto apply', () => {
     )
     expect(planResult?.['isError']).toBe(true)
     expect(String(planResult?.['text'])).toContain('resultSchema is required')
+  })
+
+  it('saves an entry probe report and proposes a result schema candidate', async () => {
+    const { chat, task, dataDir } = await setup([
+      toolCall('call-load-page', 'dm_chat_load_resource_tools', {
+        groups: ['page'],
+      }),
+      toolCall('call-probe', 'dm_chat_save_entry_probe_report', {
+        entryUrl: 'https://example.com/notice/1',
+        title: '公告详情',
+        pageRole: 'landing',
+        confidence: 0.93,
+        reasons: ['单个公告详情页，无重复详情链接模板'],
+        transitionFields: [
+          { name: '公告ID', valueType: 'string' },
+          { name: '标题', valueType: 'string' },
+        ],
+        landingLocator: { type: 'id', field: '公告ID' },
+        nextPageVerification: {
+          url: 'https://example.com/notice/1',
+          pageRole: 'landing',
+          landingFields: ['正文', '发布时间'],
+        },
+      }),
+      '已记录入口页探测报告。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '分析入口页并记录报告')
+    const events = await waitIdle(chat, info.sessionId)
+    const result = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-probe',
+    )
+    expect(result?.['isError']).toBe(false)
+    const parsed = JSON.parse(String(result?.['text'])) as {
+      ok: boolean
+      needsResultSchemaConfirmation: boolean
+      entryProbeReport: { pageRole: string; plannerHints: Record<string, unknown> }
+      resultSchemaCandidate: {
+        tableName: string
+        uniqueKey: string[]
+        fields: Array<{ name: string; valueType: string }>
+      }
+      hint: string
+    }
+    expect(parsed.ok).toBe(true)
+    expect(parsed.needsResultSchemaConfirmation).toBe(true)
+    expect(parsed.entryProbeReport.pageRole).toBe('landing')
+    expect(parsed.entryProbeReport.plannerHints).toMatchObject({
+      needTransitionTable: false,
+    })
+    expect(parsed.resultSchemaCandidate).toMatchObject({
+      tableName: '结果表',
+      uniqueKey: ['公告ID'],
+    })
+    expect(parsed.resultSchemaCandidate.fields.map((field) => field.name)).toEqual([
+      '公告ID',
+      '标题',
+      '正文',
+      '发布时间',
+    ])
+    expect(parsed.hint).toContain('回显候选结果表结构')
+    await chat.dispose()
+    const persisted = JSON.parse(
+      await readFile(join(dataDir, 'authoring-chat.json'), 'utf8'),
+    ) as {
+      sessions: Array<{ entryProbeReport?: { pageRole?: string } }>
+    }
+    expect(persisted.sessions[0]?.entryProbeReport?.pageRole).toBe('landing')
   })
 
   it('extracts schema hints from an xlsx attachment', async () => {

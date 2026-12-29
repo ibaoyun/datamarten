@@ -17,6 +17,7 @@ import {
   buildPlanningBrief,
   classifyPlanIssues,
   expandPlanLoops,
+  normalizeEntryProbeReport,
   normalizeWorkflowBlueprint,
   parseWorkflowPlan,
   PlanValidationError,
@@ -39,6 +40,21 @@ function registry(): NodeTypeRegistry {
 
 function catalog(): CapabilityCatalog {
   return new CapabilityCatalog(registry())
+}
+
+function transitionProbeReport() {
+  return normalizeEntryProbeReport({
+    entryUrl: 'https://example.com/notices',
+    title: '公告列表',
+    pageRole: 'transition',
+    confidence: 0.9,
+    reasons: ['重复公告列表项与详情链接模板'],
+    transitionFields: [
+      { name: '公告ID', valueType: 'string' },
+      { name: '公告标题', valueType: 'string' },
+      { name: '发布时间', valueType: 'datetime' },
+    ],
+  })
 }
 
 function emptyWorkflow(id = 'wf'): Workflow {
@@ -2030,6 +2046,7 @@ describe('workflow planner', () => {
           { name: '标题', valueType: 'string' },
         ],
       },
+      entryProbeReport: transitionProbeReport(),
       runtime: {
         async run(request) {
           const schema = request.outputSchema as
@@ -2062,6 +2079,7 @@ describe('workflow planner', () => {
     expect(blueprintPrompt).toContain('## Capability directory')
     expect(blueprintPrompt).toContain('browser/inspect(')
     expect(blueprintPrompt).toContain('## Structural planning conventions')
+    expect(blueprintPrompt).toContain('## Entry page probe report')
     expect(blueprintPrompt).toContain('fixed three-workflow framework')
     expect(blueprintPrompt).toContain('transition_collect')
     expect(blueprintPrompt).toContain('landing_collect')
@@ -2242,6 +2260,7 @@ describe('workflow planner', () => {
           { name: '发布时间', valueType: 'datetime' },
         ],
       },
+      entryProbeReport: transitionProbeReport(),
     })
     const blueprint = normalizeWorkflowBlueprint(
       {

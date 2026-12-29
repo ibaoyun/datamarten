@@ -21,6 +21,7 @@ import {
 import {
   AuthoringService,
   PlanValidationError,
+  normalizeEntryProbeReport,
   type WorkflowBlueprint,
   type WorkflowPlan,
 } from '../src/index.ts'
@@ -549,6 +550,18 @@ describe('AuthoringService', () => {
           { name: '发布时间', valueType: 'datetime' },
         ],
       },
+      entryProbeReport: normalizeEntryProbeReport({
+        entryUrl: 'https://example.com/notices',
+        title: '公告列表',
+        pageRole: 'transition',
+        confidence: 0.9,
+        reasons: ['存在重复公告列表项与详情链接模板'],
+        transitionFields: [
+          { name: '公告ID', valueType: 'string' },
+          { name: '公告标题', valueType: 'string' },
+          { name: '发布时间', valueType: 'datetime' },
+        ],
+      }),
       planningBrief: {
         goal,
         planningMode: 'full',
@@ -657,6 +670,34 @@ describe('AuthoringService', () => {
         workflowId,
         goal: '采集 https://example.com/notices',
         blueprint,
+      }),
+    ).rejects.toBeInstanceOf(PlanValidationError)
+  })
+
+  it('requires an entry probe report after the result schema is confirmed', async () => {
+    const { authoring, taskId, workflowId } = await setup([])
+    const blueprint: WorkflowBlueprint = {
+      taskType: 'collection',
+      summary: '采集招标公告',
+      workflows: [
+        { role: 'main', name: '主流程', responsibility: '编排采集' },
+      ],
+      tables: [],
+      stages: [],
+      assumptions: [],
+      openQuestions: [],
+    }
+    await expect(
+      authoring.plan({
+        taskId,
+        workflowId,
+        goal: '采集 https://example.com/notices',
+        blueprint,
+        resultSchema: {
+          tableName: '公告结果',
+          uniqueKey: ['公告ID'],
+          fields: [{ name: '公告ID', valueType: 'string' }],
+        },
       }),
     ).rejects.toBeInstanceOf(PlanValidationError)
   })

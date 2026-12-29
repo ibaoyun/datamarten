@@ -14,12 +14,16 @@ whenToUse: Use when the user asks to create, change, explain, or repair a DataMa
    roles, ordered stages, and data tables. For a full collection from scratch,
    default to main → transition/list collection → landing collection workflows
    and transition + result + collected-marker tables. Confirm the result table
-   schema before planning: main clears the result table then calls the
-   transition workflow; transition writes one batch to the transition table,
-   immediately calls landing, then clears the transition table; landing loops
-   through the transition table with cursor reads, collected-marker existence
-   checks, LLM HTML analysis, merge into result, and collected marking. Focused
-   edits keep the existing structure.
+   schema and identify the entry page role before planning (capture a local
+   page snapshot, analyze it locally, and save an entry probe report). For a
+   landing-page entry, omit the transition workflow/table and run main ->
+   landing_collect; for a navigation entry, plan navigation steps without
+   business tables. For transition entries: main clears the result table then
+   calls the transition workflow; transition writes one batch to the
+   transition table, immediately calls landing, then clears the transition
+   table; landing loops through the transition table with cursor reads,
+   collected-marker existence checks, LLM HTML analysis, merge into result, and
+   collected marking. Focused edits keep the existing structure.
 3. **Understand** the goal and search only the capability groups the blueprint
    stages need; read `whenToUse`, `whenNotToUse`, input/output slots, examples,
    and side effects.

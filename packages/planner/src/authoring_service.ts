@@ -72,6 +72,10 @@ import {
   normalizeResultTableSchema,
   type ResultTableSchema,
 } from './result_schema.ts'
+import {
+  normalizeEntryProbeReport,
+  type EntryProbeReport,
+} from './entry_probe.ts'
 
 export interface AuthoringServiceOptions {
   service: WorkflowService
@@ -110,6 +114,8 @@ export interface CreateAuthoringPlanInput {
   planningBrief?: PlanningBrief
   /** Confirmed result-table schema contract for collection planning. */
   resultSchema?: ResultTableSchema
+  /** Confirmed entry-page probe report for collection planning. */
+  entryProbeReport?: EntryProbeReport
   /** Optional precomputed workflow blueprint. */
   blueprint?: WorkflowBlueprint
   /** Optional task memories; loaded from taskMemoryStore when omitted. */
@@ -298,11 +304,18 @@ export class AuthoringService {
       rawResultSchema !== undefined
         ? normalizeResultTableSchema(rawResultSchema)
         : undefined
+    const rawEntryProbeReport =
+      input.entryProbeReport ?? input.planningBrief?.entryProbeReport
+    const entryProbeReport =
+      rawEntryProbeReport !== undefined
+        ? normalizeEntryProbeReport(rawEntryProbeReport)
+        : undefined
     const brief: PlanningBrief =
       input.planningBrief !== undefined
         ? {
             ...input.planningBrief,
             ...(resultSchema !== undefined ? { resultSchema } : {}),
+            ...(entryProbeReport !== undefined ? { entryProbeReport } : {}),
           }
         : buildPlanningBrief({
             goal: input.goal,
@@ -313,6 +326,7 @@ export class AuthoringService {
             workflow: initialReadModel,
             ...initialResources,
             ...(resultSchema !== undefined ? { resultSchema } : {}),
+            ...(entryProbeReport !== undefined ? { entryProbeReport } : {}),
           })
     const blueprintResult =
       input.blueprint !== undefined
@@ -327,6 +341,7 @@ export class AuthoringService {
               taskMemories,
               ...initialResources,
               ...(resultSchema !== undefined ? { resultSchema } : {}),
+              ...(entryProbeReport !== undefined ? { entryProbeReport } : {}),
               ...(input.analysis !== undefined
                 ? { analysis: input.analysis }
                 : {}),
