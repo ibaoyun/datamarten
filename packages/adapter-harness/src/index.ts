@@ -75,7 +75,10 @@ import { HarnessMcpRuntime } from './mcp_runtime.ts'
 import { HarnessModelCatalog } from './model_catalog.ts'
 import { createWorkflowTools } from './workflow_tools.ts'
 
-export { HarnessLlmRuntime } from './llm_runtime.ts'
+export {
+  HarnessLlmRuntime,
+  llmTurnFailureMessage,
+} from './llm_runtime.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

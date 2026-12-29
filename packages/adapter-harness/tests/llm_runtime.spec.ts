@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { HarnessLlmRuntime } from '../src/index.ts'
+import {
+  HarnessLlmRuntime,
+  llmTurnFailureMessage,
+} from '../src/index.ts'
 
 function context(chunks: unknown[]) {
   return {
@@ -194,5 +197,57 @@ describe('HarnessLlmRuntime', () => {
       runtime.complete({ prompt: 'plan', provider: 'mock', model: 'mock' }),
     ).rejects.toThrow('invalid request')
     expect(attempts).toBe(1)
+  })
+
+  it('never retries quota/balance failures and provides a clear user message', async () => {
+    let attempts = 0
+    const runtime = new HarnessLlmRuntime({
+      llm: {
+        providerRetryPolicy: () => ({
+          mode: 'always',
+          initialDelayMs: 1,
+          maxDelayMs: 2,
+          jitterRatio: 0,
+        }),
+        stream() {
+          attempts += 1
+          return (async function* () {
+            yield {
+              type: 'finish',
+              reason: {
+                kind: 'error',
+                failure: {
+                  message: 'Insufficient balance',
+                  code: 'ACCOUNT_QUOTA',
+                },
+              },
+            }
+          })()
+        },
+      },
+    } as never)
+    await expect(
+      runtime.complete({ prompt: 'plan', provider: 'mock', model: 'mock' }),
+    ).rejects.toThrow('Insufficient balance')
+    expect(attempts).toBe(1)
+    const message = llmTurnFailureMessage(
+      Object.assign(new Error('Insufficient balance'), {
+        code: 'ACCOUNT_QUOTA',
+      }),
+    )
+    expect(message).toContain('余额不足')
+    expect(message).toContain('已停止本次对话')
+  })
+
+  it('maps persistent upstream server failures to a stop-and-check message', () => {
+    const message = llmTurnFailureMessage(
+      Object.assign(
+        new Error('Internal Server Error (request_id: req-1)'),
+        { code: 'SERVER' },
+      ),
+    )
+    expect(message).toContain('已停止自动重试')
+    expect(message).toContain('账户余额')
+    expect(message).toContain('request_id: req-1')
   })
 })

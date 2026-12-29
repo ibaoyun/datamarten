@@ -105,6 +105,19 @@ function toolCall(id: string, name: string, args: object): StreamChunk[] {
   ]
 }
 
+function errorChunks(message: string, code: string): StreamChunk[] {
+  return [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    {
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: { message, code },
+      },
+    } as StreamChunk,
+  ]
+}
+
 const planJson = JSON.stringify({
   goal: '运行脚本生成结果',
   summary: '运行一个确定性脚本。',
@@ -1129,6 +1142,29 @@ describe('Harness authoring chat auto apply', () => {
       sessions: Array<{ entryProbeReport?: { pageRole?: string } }>
     }
     expect(persisted.sessions[0]?.entryProbeReport?.pageRole).toBe('landing')
+  })
+
+  it('stops the turn and alerts the user on fatal model balance errors', async () => {
+    const { chat, task, adapter } = await setup([
+      toolCall('call-plan', 'dm_chat_plan', { goal: '采集公告' }),
+      errorChunks('Insufficient balance', 'ACCOUNT_QUOTA'),
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '帮我采集公告')
+    const events = await waitIdle(chat, info.sessionId)
+    const errors = events.filter((event) => event.type === 'error')
+    expect(errors).toHaveLength(1)
+    expect(String(errors[0]?.['message'])).toContain('余额不足')
+    expect(String(errors[0]?.['message'])).toContain('Insufficient balance')
+    const planCalls = events.filter(
+      (event) =>
+        event.type === 'tool_call' && event['name'] === 'dm_chat_plan',
+    )
+    expect(planCalls).toHaveLength(1)
+    // One main-agent request plus one planner request; no retry loop.
+    expect(adapter.requests).toHaveLength(2)
+    const statuses = events.filter((event) => event.type === 'status')
+    expect(statuses.at(-1)?.['state']).toBe('idle')
   })
 
   it('extracts schema hints from an xlsx attachment', async () => {

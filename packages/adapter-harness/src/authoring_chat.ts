@@ -74,6 +74,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import { inspectUrlFields } from './inspect_url.ts'
+import { llmTurnFailureMessage } from './llm_runtime.ts'
 import {
   analyzeLinkPatterns,
   analyzeNavigationLinks,
@@ -259,6 +260,8 @@ interface ChatSession {
   updatedAt: number
   currentTurnId?: string
   turnError?: string | undefined
+  /** Fatal error that ended the current turn (quota/auth/provider failure). */
+  fatalError?: string | undefined
   turnLastToolError?: string | undefined
   turnHadAssistantMessage?: boolean | undefined
   selectedNodeId?: string | undefined
@@ -1758,6 +1761,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
     const turnId = randomUUID()
     session.currentTurnId = turnId
     session.turnError = undefined
+    session.fatalError = undefined
     session.turnLastToolError = undefined
     session.turnHadAssistantMessage = false
     this.resetTurnTimerState(session)
@@ -1845,6 +1849,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
         if (session.stopRequested === true) {
           session.stopRequested = false
           session.turnError = undefined
+          session.fatalError = undefined
           session.turnLastToolError = undefined
           session.turnHadAssistantMessage = false
           this.experience.record({
@@ -1856,13 +1861,16 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
           this.emit(session, { type: 'status', state: 'idle' })
           return
         }
+        const fatalError = session.fatalError
         const rawError =
+          fatalError ??
           session.turnError ??
           (!session.turnHadAssistantMessage
             ? session.turnLastToolError
             : undefined)
         if (rawError !== undefined && rawError.trim().length > 0) {
-          const message = userFacingError(rawError)
+          const message =
+            fatalError !== undefined ? fatalError : userFacingError(rawError)
           this.experience.record({
             type: 'turn_end',
             sessionId,
@@ -1880,6 +1888,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
           })
         }
         session.turnError = undefined
+        session.fatalError = undefined
         session.turnLastToolError = undefined
         session.turnHadAssistantMessage = false
         this.emit(session, { type: 'status', state: 'idle' })
@@ -1890,6 +1899,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
         if (session.stopRequested === true) {
           session.stopRequested = false
           session.turnError = undefined
+          session.fatalError = undefined
           session.turnLastToolError = undefined
           session.turnHadAssistantMessage = false
           this.emit(session, { type: 'status', state: 'idle' })
@@ -1914,6 +1924,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
     this.resetTurnTimerState(session)
     session.stopRequested = true
     session.turnError = undefined
+    session.fatalError = undefined
     session.turnLastToolError = undefined
     session.turnHadAssistantMessage = false
     session.toolCallsThisTurn = 0
@@ -2368,6 +2379,12 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
           if (names.has(exec.name)) {
             session.toolCallsThisTurn += 1
             session.runState.toolCalls = session.toolCallsThisTurn
+            if (session.fatalError !== undefined) {
+              return Promise.resolve({
+                kind: 'deny' as const,
+                reason: session.fatalError,
+              })
+            }
             const timeoutMs = this.turnTimeoutMs()
             if (
               timeoutMs > 0 &&
@@ -3081,6 +3098,15 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       clearTimeout(session.turnTimer)
       session.turnTimer = undefined
     }
+  }
+
+  private failTurnFatal(session: ChatSession, message: string): void {
+    session.fatalError = message
+    session.turnError = message
+    session.turnLastToolError = message
+    session.stopRequested = false
+    this.clearTurnTimer(session)
+    session.handle?.agent.cancel({ kind: 'user' })
   }
 
   private turnTimeoutMs(): number {
@@ -6380,42 +6406,52 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
               : undefined
           const signal = (exec as { signal?: AbortSignal }).signal
           chat.setStage(session, 'plan', '正在生成并校验计划')
-          const plan = await authoring.plan({
-            taskId,
-            workflowId: targetWorkflowId,
-            goal,
-            ...(session.resultTableSchema !== undefined
-              ? { resultSchema: session.resultTableSchema }
-              : {}),
-            ...(session.entryProbeReport !== undefined
-              ? { entryProbeReport: session.entryProbeReport }
-              : {}),
-            ...(typeof args.maxSteps === 'number' &&
-            Number.isFinite(args.maxSteps)
-              ? { maxSteps: Math.max(1, Math.trunc(args.maxSteps)) }
-              : {}),
-            ...(focusNodeIds.length > 0 ? { focusNodeIds } : {}),
-            ...(analysis !== undefined ? { analysis } : {}),
-            ...(signal !== undefined ? { signal } : {}),
-            ...(model?.provider !== undefined
-              ? { provider: model.provider }
-              : {}),
-            ...(model?.model !== undefined ? { model: model.model } : {}),
-            onProgress: (progress) => {
-              emitEvent({
-                type: 'plan_progress',
-                round: progress.round,
-                maxRounds: progress.maxRounds,
-                phase: progress.phase,
-                ...(progress.issues !== undefined
-                  ? { issues: progress.issues }
-                  : {}),
-                ...(progress.repairKind !== undefined
-                  ? { repairKind: progress.repairKind }
-                  : {}),
-              })
-            },
-          })
+          let plan: Awaited<ReturnType<AuthoringService['plan']>>
+          try {
+            plan = await authoring.plan({
+              taskId,
+              workflowId: targetWorkflowId,
+              goal,
+              ...(session.resultTableSchema !== undefined
+                ? { resultSchema: session.resultTableSchema }
+                : {}),
+              ...(session.entryProbeReport !== undefined
+                ? { entryProbeReport: session.entryProbeReport }
+                : {}),
+              ...(typeof args.maxSteps === 'number' &&
+              Number.isFinite(args.maxSteps)
+                ? { maxSteps: Math.max(1, Math.trunc(args.maxSteps)) }
+                : {}),
+              ...(focusNodeIds.length > 0 ? { focusNodeIds } : {}),
+              ...(analysis !== undefined ? { analysis } : {}),
+              ...(signal !== undefined ? { signal } : {}),
+              ...(model?.provider !== undefined
+                ? { provider: model.provider }
+                : {}),
+              ...(model?.model !== undefined ? { model: model.model } : {}),
+              onProgress: (progress) => {
+                emitEvent({
+                  type: 'plan_progress',
+                  round: progress.round,
+                  maxRounds: progress.maxRounds,
+                  phase: progress.phase,
+                  ...(progress.issues !== undefined
+                    ? { issues: progress.issues }
+                    : {}),
+                  ...(progress.repairKind !== undefined
+                    ? { repairKind: progress.repairKind }
+                    : {}),
+                })
+              },
+            })
+          } catch (error) {
+            const fatalMessage = llmTurnFailureMessage(error)
+            if (fatalMessage !== undefined) {
+              chat.failTurnFatal(session, fatalMessage)
+              throw new Error(fatalMessage)
+            }
+            throw error
+          }
           recordPlannerUsage(plan.usage)
           const planPayload = {
             planId: plan.planId,

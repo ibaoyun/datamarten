@@ -49,6 +49,25 @@ const FALLBACK_RETRY_POLICY: RetryPolicyLike = {
 const MAX_DIRECT_RETRIES = 2
 const MAX_ALWAYS_RETRIES = 10
 
+const QUOTA_MESSAGE_PATTERN =
+  /\binsufficient[\s_-]+(?:quota|balance|credits?)\b|\b(?:balance|credits?)[\s_-]+(?:exhausted|depleted)\b|余额不足|额度(?:已)?(?:用尽|不足|耗尽)|欠费|账户余额/iu
+
+const FATAL_FAILURE_CODES = new Set([
+  'ABORTED',
+  'ACCOUNT_QUOTA',
+  'ACCOUNT_SIGN_IN_REQUIRED',
+  'ACCOUNT_TOKEN_INVALID',
+  'AUTH',
+  'CONTENT_REFUSED',
+  'CONTEXT_WINDOW_EXCEEDED',
+  'INVALID_CREDENTIAL',
+  'INVALID_REQUEST',
+  'MISSING_CREDENTIAL',
+  'MODEL_UNSUPPORTED',
+  'QUOTA',
+  'UNKNOWN_MODEL',
+])
+
 interface FailureInfo {
   code?: string
   message: string
@@ -129,6 +148,65 @@ function streamFailure(
   }
   error.failure = failure
   return error
+}
+
+function appendProviderDetail(message: string, detail: string): string {
+  const cleaned = detail.trim()
+  if (cleaned.length === 0 || cleaned.length > 200) return message
+  return `${message}（上游返回：${cleaned}）`
+}
+
+/**
+ * Convert fatal/quota/provider-turn failures into a clear user-facing message.
+ * Returns undefined for non-provider errors (for example plan validation
+ * failures) and for user cancellations, which should keep their normal flow.
+ */
+export function llmTurnFailureMessage(error: unknown): string | undefined {
+  const info = failureInfo(error)
+  const code = info.code ?? inferRetryCode(info.message)
+  if (code === 'ABORTED' || /cancelled|aborted/iu.test(info.message)) {
+    return undefined
+  }
+  if (
+    code === 'QUOTA' ||
+    code === 'ACCOUNT_QUOTA' ||
+    QUOTA_MESSAGE_PATTERN.test(info.message)
+  ) {
+    return appendProviderDetail(
+      '模型服务余额不足或额度已用尽，已停止本次对话。请充值或检查模型账户余额后，重新发送“继续”。',
+      info.message,
+    )
+  }
+  if (
+    code === 'AUTH' ||
+    code === 'ACCOUNT_SIGN_IN_REQUIRED' ||
+    code === 'ACCOUNT_TOKEN_INVALID' ||
+    code === 'INVALID_CREDENTIAL' ||
+    code === 'MISSING_CREDENTIAL'
+  ) {
+    return appendProviderDetail(
+      '模型账户登录已失效或未授权，已停止本次对话。请在 Harness 中重新登录模型账户后重试。',
+      info.message,
+    )
+  }
+  if (code === 'CONTEXT_WINDOW_EXCEEDED') {
+    return '本轮内容超过模型上下文长度限制，已停止本次对话。请缩小任务范围或更换模型后重试。'
+  }
+  if (
+    code === 'SERVER' ||
+    code === 'RATE_LIMIT' ||
+    code === 'TIMEOUT' ||
+    code === 'TRANSPORT' ||
+    code === 'EMPTY_RESPONSE' ||
+    (info.code === undefined &&
+      /internal server error|request_id/iu.test(info.message))
+  ) {
+    return appendProviderDetail(
+      '上游模型服务调用失败，已停止自动重试。请检查模型账户余额或服务状态后，重新发送“继续”。',
+      info.message,
+    )
+  }
+  return undefined
 }
 
 function sleepWithAbort(
@@ -341,6 +419,12 @@ export class HarnessLlmRuntime implements LlmRuntime {
     attempt: number,
   ): boolean {
     const code = failure.code ?? inferRetryCode(failure.message)
+    if (
+      (code !== undefined && FATAL_FAILURE_CODES.has(code)) ||
+      QUOTA_MESSAGE_PATTERN.test(failure.message)
+    ) {
+      return false
+    }
     if (policy.mode === 'always') {
       return attempt <= MAX_ALWAYS_RETRIES
     }
