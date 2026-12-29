@@ -1281,7 +1281,14 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '严格遵守用户限定的范围：用户要一步就只做一步，用户只要求建表/输入参数就不要创建流程节点，' +
       '如果用户明确要求采集/抓取/建立完整采集任务，按结构化蓝图补全标准流程；如果只是局部修改，不要自动补全未被要求的流程结构。不要调用未被要求的工具或增加未被要求的步骤。' +
       '如果用户指令只涉及局部修改，只做局部修改（优先精确补丁），并在回复中说明范围。\n' +
-      '复杂需求先做结构化拆解，再进入节点规划：完整采集（例如用户只给出目标地址并要求采集）默认采用主流程 + 列表采集 + 详情采集三流程结构，数据表采用预采集表 + 结果表 + 已采集表三表设计。' +
+      '复杂需求先做结构化拆解，再进入节点规划：完整采集（例如用户只给出目标地址并要求采集）采用固定三层流程框架：主流程 → 过渡页/列表页采集流程 → 落地页采集流程。' +
+      '主流程只在新采集开始时清空结果表（保留表结构）并调用过渡页采集流程，不得直接调用落地页采集流程或直接提取页面；' +
+      '过渡页采集流程逐批打开/翻页并获取过渡页 HTML，用大模型分析 HTML 得到一批过渡字段与落地页定位信息，写入过渡表，立即调用落地页采集流程，本批完成后清空过渡表，再处理下一批；' +
+      '落地页采集流程重置过渡表游标后逐条读取（读到空值/无记录表示本批结束），按已采集表查询唯一标识判断是否已采集（存在记录即已采集，跳过），未采集则打开落地页、获取 HTML、用大模型分析落地页字段，与过渡字段按唯一键合并为完整目标内容写入结果表，并将唯一标识写入已采集表，然后读取下一条。' +
+      '数据表采用过渡表 + 结果表 + 已采集表三表设计：过渡表仅保存当前批次待进行落地采集的数据（含过渡页字段、落地页地址或可构造落地页地址的数据，以及结果唯一键），每批落地采集完成后清空，不长期保存，也不承担已采集判定；' +
+      '结果表保存本次采集运行得到的完整目标内容，按已确认的结果表结构合并写入，每次开启新采集（从任务卡片运行或从主流程运行）由主流程清空结果表（保留表结构），只保留本轮数据；' +
+      '已采集表长期保存，通常只需要一个标识字段（优先数据 ID，否则落地页地址），表中存在对应记录即表示已采集，不得用状态字段值判断，不随结果表或过渡表清空，只有用户主动清理时才清空。' +
+      '过渡页和落地页的字段提取默认使用大模型分析渲染后的 HTML；遍历数据表统一使用游标循环：重置游标 → 读取一条 → 读到空值/无记录表示完成 → 处理 → 回到读取下一条。' +
       '全新采集流程在调用 dm_chat_plan 前必须先确认结果表结构（字段名、字段类型、唯一键/去重键）：' +
       '先检查任务已有数据表（加载 tables 资源组并调用 dm_chat_list_tables），优先采用用户已有结果表、用户文字说明或附件（CSV/TSV/JSON/文本/Markdown/Excel .xlsx 表头与样例行）；' +
       '已有结果表直接沿用其现有字段与类型，不得覆盖已有表结构或删除记录；' +
@@ -1289,7 +1296,7 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '用户未提供任何结构时，先探测入口页推导候选结果表结构并请用户确认，不能凭空猜测；' +
       '用户未指定唯一键且无法确定数据 ID 时，默认建议使用落地页地址作为唯一键。' +
       '确认后必须先调用 dm_chat_set_result_table_schema 记录确认后的结果表结构，再调用 dm_chat_plan；未确认结果表结构时禁止规划采集流程结果字段。' +
-      '对于空任务/空流程的完整采集需求，确认结果表结构后优先直接调用一次 dm_chat_plan：planner 会生成结构化蓝图，自动创建缺失的数据表和主流程/列表/详情流程并逐流程生成计划，不要手动逐节点拼装，也不要在调用前手动建表。' +
+      '对于空任务/空流程的完整采集需求，确认结果表结构后优先直接调用一次 dm_chat_plan：planner 会生成结构化蓝图，自动创建缺失的数据表和主流程/过渡页采集/落地页采集流程并逐流程生成计划，不要手动逐节点拼装，也不要在调用前手动建表。' +
       '已有流程上新增子流程时仍可用 dm_chat_create_workflow 创建缺失流程，并为每个流程填写一句职责描述；主流程通过 workflow.run 调用子流程，数据通过表或明确参数交接。' +
       '单级或一次性任务不要过度拆分；局部修改保持原有流程结构。' +
       '用户要求复制现有流程或基于现有流程做变体时，调用 dm_chat_duplicate_workflow，不要重新逐节点搭建。\n' +
@@ -5299,12 +5306,12 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       defineTool({
         name: 'dm_chat_create_workflow',
         description:
-          'Create a workflow in the current task. Use for main/list/detail workflow frameworks; do not cram multi-stage collection into one workflow.',
+          'Create a workflow in the current task. Use for main/transition_collect/landing_collect workflow frameworks; do not cram multi-stage collection into one workflow.',
         parameters: {
           name: {
             type: 'string',
             required: true,
-            description: 'Workflow name, e.g. 列表采集 / 详情采集.',
+            description: 'Workflow name, e.g. 过渡页采集 / 落地页采集.',
           },
           description: {
             type: 'string',
@@ -5571,7 +5578,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       defineTool({
         name: 'dm_chat_plan',
         description:
-          'Create a validated workflow plan and, in default auto mode, apply it immediately. Use for new multi-node workflows or complex restructuring. The planner first builds a structural blueprint (workflow roles, data tables, ordered stages) and only loads capabilities needed by each stage. For a new full collection flow, confirm the result table schema with the user first and call dm_chat_set_result_table_schema; planning is rejected without a confirmed result table schema. For a full collection from scratch it may auto-create the standard main/list/detail workflows and pre-collection, result, and collected tables. Before planning, gather focused context with dm_chat_read_workflow/dm_chat_find_related_nodes, check all configured WebAPI methods (dm_chat_list_webapis; users may add new API providers/methods at any time), prefer Playwright browser nodes for website collection, api.method for configured WebAPI methods, and data.* nodes for ordinary data shaping. Playwright HTTP requests must be preceded by Playwright open. Pass the user request verbatim as goal; put concise findings in analysis and relevant node ids in focusNodeIds. In auto mode do not ask the user to confirm; report applied=true and the resulting revision. Never expand scope beyond the user request.',
+          'Create a validated workflow plan and, in default auto mode, apply it immediately. Use for new multi-node workflows or complex restructuring. The planner first builds a structural blueprint (workflow roles, data tables, ordered stages) and only loads capabilities needed by each stage. For a new full collection flow, confirm the result table schema with the user first and call dm_chat_set_result_table_schema; planning is rejected without a confirmed result table schema. For a full collection from scratch it auto-creates the standard main / transition_collect (过渡页采集) / landing_collect (落地页采集) workflows and transition, result, and collected_marker tables, with main clearing the result table, transition batches writing the transition table then calling landing and clearing it, and landing looping through the transition table with collected existence checks. Before planning, gather focused context with dm_chat_read_workflow/dm_chat_find_related_nodes, check all configured WebAPI methods (dm_chat_list_webapis; users may add new API providers/methods at any time), prefer Playwright browser nodes for website collection, api.method for configured WebAPI methods, and data.* nodes for ordinary data shaping. Playwright HTTP requests must be preceded by Playwright open. Pass the user request verbatim as goal; put concise findings in analysis and relevant node ids in focusNodeIds. In auto mode do not ask the user to confirm; report applied=true and the resulting revision. Never expand scope beyond the user request.',
         parameters: {
           goal: {
             type: 'string',

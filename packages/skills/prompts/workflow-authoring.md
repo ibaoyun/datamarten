@@ -12,10 +12,16 @@ the transactional editing tools as the only write path.
    service/API, including user-added integrations), target URL, data tables,
    workflow roles, and ordered stages.
    Use the standard collection blueprint for a full website collection task:
-   main orchestration + list collection + detail collection, with pre-collection,
-   result, and collected-marker tables. The planner generates this
-   blueprint and provisions tables automatically; focused edits keep the
-   existing workflow structure.
+   main → transition/list collection → landing collection, with transition,
+   result, and collected-marker tables. Main clears the result table then calls
+   the transition workflow; the transition workflow writes one batch to the
+   transition table, immediately calls the landing workflow, then clears the
+   transition table; the landing workflow resets the transition cursor and
+   loops one row at a time with collected-marker existence checks, LLM HTML
+   analysis, merge into the confirmed result schema, and collected marking.
+   Confirm the result table schema first when planning a new collection flow.
+   The planner generates this blueprint and provisions tables automatically;
+   focused edits keep the existing workflow structure.
 3. Search the catalog only for the capability groups the blueprint stages need.
    Explain the choice using `whenToUse` / `whenNotToUse`, input and output slots,
    side effects, and examples.

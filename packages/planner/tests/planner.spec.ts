@@ -2062,7 +2062,9 @@ describe('workflow planner', () => {
     expect(blueprintPrompt).toContain('## Capability directory')
     expect(blueprintPrompt).toContain('browser/inspect(')
     expect(blueprintPrompt).toContain('## Structural planning conventions')
-    expect(blueprintPrompt).toContain('standard three-workflow framework')
+    expect(blueprintPrompt).toContain('fixed three-workflow framework')
+    expect(blueprintPrompt).toContain('transition_collect')
+    expect(blueprintPrompt).toContain('landing_collect')
     expect(blueprintPrompt).not.toContain('启动浏览器并打开 URL')
     expect(result.candidates.map((item) => item.typeKey)).not.toContain(
       'browser.playwright.pdf',
@@ -2266,15 +2268,111 @@ describe('workflow planner', () => {
       { brief, catalog: catalog() },
     )
     expect(blueprint.workflows.map((workflow) => workflow.role)).toEqual(
-      expect.arrayContaining(['main', 'list_collect', 'detail_collect']),
+      expect.arrayContaining(['main', 'transition_collect', 'landing_collect']),
     )
     expect(blueprint.tables.map((table) => table.role)).toEqual(
       expect.arrayContaining([
-        'pre_collection',
+        'transition',
         'result',
         'collected_marker',
       ]),
     )
+    const mainStages = blueprint.stages.filter(
+      (stage) => stage.workflowRole === 'main',
+    )
+    expect(
+      mainStages.some(
+        (stage) =>
+          stage.kind === 'subflow' &&
+          stage.targetWorkflowRole === 'transition_collect',
+      ),
+    ).toBe(true)
+    expect(
+      mainStages.some(
+        (stage) =>
+          stage.kind === 'subflow' &&
+          stage.targetWorkflowRole === 'landing_collect',
+      ),
+    ).toBe(false)
+    expect(
+      blueprint.stages.some(
+        (stage) =>
+          stage.workflowRole === 'transition_collect' &&
+          stage.kind === 'subflow' &&
+          stage.targetWorkflowRole === 'landing_collect',
+      ),
+    ).toBe(true)
+    expect(
+      mainStages.some(
+        (stage) =>
+          stage.kind === 'table_clear' &&
+          stage.bindings?.tableName === '公告结果',
+      ),
+    ).toBe(true)
+    const transitionStages = blueprint.stages.filter(
+      (stage) => stage.workflowRole === 'transition_collect',
+    )
+    const transitionWriteIndex = transitionStages.findIndex(
+      (stage) =>
+        stage.kind === 'table_write' &&
+        stage.bindings?.tableName === '过渡表',
+    )
+    const transitionSubflowIndex = transitionStages.findIndex(
+      (stage) =>
+        stage.kind === 'subflow' &&
+        stage.targetWorkflowRole === 'landing_collect',
+    )
+    const transitionClearIndex = transitionStages.findIndex(
+      (stage) =>
+        stage.kind === 'table_clear' &&
+        stage.bindings?.tableName === '过渡表',
+    )
+    expect(transitionWriteIndex).toBeGreaterThanOrEqual(0)
+    expect(transitionSubflowIndex).toBeGreaterThan(transitionWriteIndex)
+    expect(transitionClearIndex).toBeGreaterThan(transitionSubflowIndex)
+    const landingStages = blueprint.stages.filter(
+      (stage) => stage.workflowRole === 'landing_collect',
+    )
+    expect(
+      landingStages.some(
+        (stage) =>
+          stage.kind === 'table_cursor' &&
+          stage.bindings?.tableName === '过渡表',
+      ),
+    ).toBe(true)
+    expect(
+      landingStages.some(
+        (stage) =>
+          stage.kind === 'table_read' &&
+          stage.bindings?.tableName === '过渡表',
+      ),
+    ).toBe(true)
+    expect(landingStages.some((stage) => stage.kind === 'llm_extract')).toBe(true)
+    expect(
+      landingStages.some(
+        (stage) =>
+          stage.kind === 'table_write' &&
+          stage.bindings?.tableName === '公告结果',
+      ),
+    ).toBe(true)
+    expect(
+      landingStages.some(
+        (stage) =>
+          stage.kind === 'table_write' &&
+          stage.bindings?.tableName === '已采集表',
+      ),
+    ).toBe(true)
+    expect(landingStages.some((stage) => stage.kind === 'loop')).toBe(true)
+    const transitionTable = blueprint.tables.find(
+      (table) => table.role === 'transition',
+    )
+    expect(transitionTable?.fields.map((field) => field.name)).toEqual(
+      expect.arrayContaining(['公告ID', '落地页地址']),
+    )
+    const collected = blueprint.tables.find(
+      (table) => table.role === 'collected_marker',
+    )
+    expect(collected?.fields.map((field) => field.name)).toEqual(['公告ID'])
     const requestStage = blueprint.stages.find(
       (stage) => stage.id === 'detail-request',
     )

@@ -12,9 +12,14 @@ whenToUse: Use when the user asks to create, change, explain, or repair a DataMa
 2. **Decompose** complex full-task goals before node selection: identify the
    goal type, explicit named integrations/constraints, target URL, workflow
    roles, ordered stages, and data tables. For a full collection from scratch,
-   default to main + list-collection + detail-collection workflows and
-   pre-collection + result + collected-marker tables. Focused edits keep
-   the existing structure.
+   default to main → transition/list collection → landing collection workflows
+   and transition + result + collected-marker tables. Confirm the result table
+   schema before planning: main clears the result table then calls the
+   transition workflow; transition writes one batch to the transition table,
+   immediately calls landing, then clears the transition table; landing loops
+   through the transition table with cursor reads, collected-marker existence
+   checks, LLM HTML analysis, merge into result, and collected marking. Focused
+   edits keep the existing structure.
 3. **Understand** the goal and search only the capability groups the blueprint
    stages need; read `whenToUse`, `whenNotToUse`, input/output slots, examples,
    and side effects.
@@ -80,10 +85,15 @@ whenToUse: Use when the user asks to create, change, explain, or repair a DataMa
 
 ## Loops and tables
 
-- Loops are expanded as explicit nodes in this phase (macro expansion), not as
-  hidden runtime loops. Keep the expanded graph readable.
-- For structured data, create/verify the table schema before writing rows, and
+- Table traversal uses cursor loops: reset cursor, read one row, end when read
+  returns empty/no record, process, then loop back to read the next row. Use
+  `flow.if` true/false branch connections for the loop and end condition.
+- For structured data, confirm the result table schema before planning a new
+  collection flow, create/verify the table schema before writing rows, and
   reference upstream node outputs rather than duplicating data in parameters.
+- Result table stores the current run's complete target records and is cleared
+  at the start of every run (schema preserved). Transition table is cleared
+  after each batch. Collected-marker table is long-lived and existence-based.
 
 ## Safety
 

@@ -8,7 +8,7 @@
 import { appendFile, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-export const AUTHORING_PROMPT_VERSION = '2026-12-29.1'
+export const AUTHORING_PROMPT_VERSION = '2026-12-29.2'
 
 const SENSITIVE_KEY =
   /(authorization|cookie|password|secret|token|api[-_]?key|credential)/i

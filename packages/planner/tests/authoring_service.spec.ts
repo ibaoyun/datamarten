@@ -524,9 +524,9 @@ describe('AuthoringService', () => {
       taskType: 'collection',
       summary: '采集招标公告并提交业务知识库',
       workflows: [
-        { role: 'main', name: '主流程', responsibility: '编排列表与详情采集' },
-        { role: 'list_collect', name: '列表采集', responsibility: '采集列表' },
-        { role: 'detail_collect', name: '详情采集', responsibility: '采集详情并提交' },
+        { role: 'main', name: '主流程', responsibility: '开启新采集并调用过渡页采集' },
+        { role: 'transition_collect', name: '过渡页采集', responsibility: '逐批采集过渡页并写入过渡表' },
+        { role: 'landing_collect', name: '落地页采集', responsibility: '遍历过渡表并采集落地页写入结果表' },
       ],
       tables: [],
       stages: [],
@@ -573,11 +573,11 @@ describe('AuthoringService', () => {
     })
 
     expect(plan.blueprint?.workflows.map((item) => item.role)).toEqual(
-      expect.arrayContaining(['main', 'list_collect', 'detail_collect']),
+      expect.arrayContaining(['main', 'transition_collect', 'landing_collect']),
     )
     expect(plan.blueprint?.tables.map((item) => item.role)).toEqual(
       expect.arrayContaining([
-        'pre_collection',
+        'transition',
         'result',
         'collected_marker',
       ]),
@@ -587,7 +587,18 @@ describe('AuthoringService', () => {
     ).toBe(true)
     const createdTables = await service.listTaskTables(taskId)
     expect(createdTables.map((item) => item.name)).toEqual(
-      expect.arrayContaining(['预采集表', '招标公告结果', '已采集表']),
+      expect.arrayContaining(['过渡表', '招标公告结果', '已采集表']),
+    )
+    const collectedTable = plan.blueprint?.tables.find(
+      (item) => item.role === 'collected_marker',
+    )
+    expect(collectedTable?.fields.map((item) => item.name)).toEqual(['公告ID'])
+    const transitionTable = plan.blueprint?.tables.find(
+      (item) => item.role === 'transition',
+    )
+    expect(transitionTable?.primaryKey).toEqual(['公告ID'])
+    expect(transitionTable?.fields.map((item) => item.name)).toEqual(
+      expect.arrayContaining(['公告ID', '落地页地址']),
     )
     const resultTable = plan.blueprint?.tables.find(
       (item) => item.role === 'result',
@@ -607,7 +618,7 @@ describe('AuthoringService', () => {
     expect(applied.workflows).toHaveLength(3)
     const taskAfter = await service.getTask(taskId)
     const detailWorkflow = taskAfter.workflows.find(
-      (item) => item.name === '详情采集',
+      (item) => item.name === '落地页采集',
     )
     expect(detailWorkflow).toBeDefined()
     const detail = await service.getWorkflow(taskId, detailWorkflow!.id)
