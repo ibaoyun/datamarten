@@ -13,6 +13,7 @@ import {
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import ExcelJS from 'exceljs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { GLOBAL_MEMORY_TASK_ID } from '@datamarten/core'
 import { FileTaskMemoryStore } from '@datamarten/storage'
@@ -911,6 +912,148 @@ describe('Harness authoring chat auto apply', () => {
       options: { headless: true },
     })
     expect(manager.releaseCalls).toEqual([])
+  })
+
+  it('records the confirmed result schema and uses it for collection planning', async () => {
+    const collectionBlueprintJson = JSON.stringify({
+      taskType: 'collection',
+      summary: '采集公告',
+      workflows: [
+        { role: 'main', name: '主流程', responsibility: '编排采集。' },
+      ],
+      tables: [],
+      stages: [],
+      assumptions: [],
+      openQuestions: [],
+    })
+    const collectionPlanJson = JSON.stringify({
+      goal: '采集公告',
+      summary: '打开页面。',
+      steps: [
+        {
+          id: 'open',
+          title: '打开页面',
+          typeKey: 'browser.playwright.open',
+          reason: '打开列表页。',
+          input: { url: 'https://example.com/notices' },
+        },
+      ],
+    })
+    const { ctx, chat, task, dataDir } = await setup([
+      toolCall('call-schema', 'dm_chat_set_result_table_schema', {
+        tableName: '公告结果',
+        uniqueKey: ['公告ID'],
+        fields: [
+          { name: '公告ID', valueType: 'string' },
+          { name: '公告标题', valueType: 'string' },
+          { name: '发布时间', valueType: 'datetime' },
+        ],
+      }),
+      toolCall('call-plan', 'dm_chat_plan', { goal: '采集公告' }),
+      collectionBlueprintJson,
+      collectionPlanJson,
+      collectionPlanJson,
+      collectionPlanJson,
+      collectionPlanJson,
+      collectionPlanJson,
+      '已完成。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '采集公告，写入公告结果表')
+    const events = await waitIdle(chat, info.sessionId)
+    const schemaResult = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-schema',
+    )
+    expect(schemaResult?.['isError']).toBe(false)
+    expect(JSON.parse(String(schemaResult?.['text']))).toMatchObject({
+      ok: true,
+      source: 'new-table',
+      resultSchema: {
+        tableName: '公告结果',
+        uniqueKey: ['公告ID'],
+      },
+    })
+    const planResult = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-plan',
+    )
+    expect(planResult?.['isError']).toBe(false)
+    const planEvent = events.find((event) => event.type === 'plan')
+    expect(planEvent?.['autoApplied']).toBe(true)
+    expect(
+      Array.isArray(planEvent?.['attempts']) ? planEvent['attempts'] : [],
+    ).not.toEqual([])
+    expect(events.some((event) => event.type === 'applied')).toBe(true)
+    const tables = await ctx.datamarten.workflowService.listTaskTables(task.id)
+    const resultTable = tables.find((table) => table.name === '公告结果')
+    expect(resultTable?.fields.map((field) => `${field.name}:${field.valueType}`)).toEqual([
+      '公告ID:string',
+      '公告标题:string',
+      '发布时间:datetime',
+    ])
+    await chat.dispose()
+    const persisted = JSON.parse(
+      await readFile(join(dataDir, 'authoring-chat.json'), 'utf8'),
+    ) as {
+      sessions: Array<{ resultTableSchema?: { tableName?: string } }>
+    }
+    expect(persisted.sessions[0]?.resultTableSchema?.tableName).toBe('公告结果')
+  })
+
+  it('rejects collection planning before the result schema is confirmed', async () => {
+    const collectionBlueprintJson = JSON.stringify({
+      taskType: 'collection',
+      summary: '采集公告',
+      workflows: [
+        { role: 'main', name: '主流程', responsibility: '编排采集。' },
+      ],
+      tables: [],
+      stages: [],
+      assumptions: [],
+      openQuestions: [],
+    })
+    const { chat, task } = await setup([
+      toolCall('call-plan', 'dm_chat_plan', { goal: '采集公告' }),
+      collectionBlueprintJson,
+      '需要先确认结果表结构。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '采集公告')
+    const events = await waitIdle(chat, info.sessionId)
+    const planResult = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-plan',
+    )
+    expect(planResult?.['isError']).toBe(true)
+    expect(String(planResult?.['text'])).toContain('resultSchema is required')
+  })
+
+  it('extracts schema hints from an xlsx attachment', async () => {
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('公告')
+    sheet.addRow(['公告ID', '发布时间', '公告标题'])
+    sheet.addRow(['A-1', new Date('2026-01-02T00:00:00Z'), '公告一'])
+    const buffer = Buffer.from(await workbook.xlsx.writeBuffer())
+    const { chat, task, adapter } = await setup(['收到结构文件。'])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '按附件结构建立结果表', [
+      {
+        name: '公告样本.xlsx',
+        mediaType:
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        data: buffer.toString('base64'),
+      },
+    ])
+    await waitIdle(chat, info.sessionId)
+    const serialized = adapter.requests
+      .map((request) => JSON.stringify(request))
+      .join('\n')
+    expect(serialized).toContain('公告样本.xlsx')
+    expect(serialized).toContain('结构文件候选字段')
+    expect(serialized).toContain('公告ID: string')
+    expect(serialized).toContain('发布时间: datetime')
+    expect(serialized).toContain('公告标题: string')
   })
 
 })

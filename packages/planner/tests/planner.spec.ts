@@ -2022,6 +2022,14 @@ describe('workflow planner', () => {
     const result = await planWorkflow({
       goal: '采集 https://example.com/notices 并写入数据表',
       catalog: catalog(),
+      resultSchema: {
+        tableName: '结果表',
+        uniqueKey: ['记录ID'],
+        fields: [
+          { name: '记录ID', valueType: 'string' },
+          { name: '标题', valueType: 'string' },
+        ],
+      },
       runtime: {
         async run(request) {
           const schema = request.outputSchema as
@@ -2223,6 +2231,15 @@ describe('workflow planner', () => {
           title: '招标公告提交',
         },
       ],
+      resultSchema: {
+        tableName: '公告结果',
+        uniqueKey: ['公告ID'],
+        fields: [
+          { name: '公告ID', valueType: 'string' },
+          { name: '公告标题', valueType: 'string' },
+          { name: '发布时间', valueType: 'datetime' },
+        ],
+      },
     })
     const blueprint = normalizeWorkflowBlueprint(
       {

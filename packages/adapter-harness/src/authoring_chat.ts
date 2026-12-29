@@ -55,7 +55,16 @@ import {
   type WorkflowReadModel,
 } from '@datamarten/core'
 import { FileTaskMemoryStore } from '@datamarten/storage'
+import {
+  normalizeResultTableSchema,
+  resultTableSchemaFromTable,
+  type ResultTableSchema,
+} from '@datamarten/planner'
 import type { AuthoringService } from '@datamarten/planner'
+import {
+  formatResultSchemaHint,
+  parseResultSchemaFile,
+} from './result_schema_file.ts'
 import { defineTool, type ToolDefinition, type ToolRegistry } from '@deepseek-ai/dsh-tools'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { Context } from '@deepseek-ai/cordis'
@@ -243,6 +252,8 @@ interface ChatSession {
   userRequestedComponent?: boolean | undefined
   runState: AuthoringRunState
   loadedResourceGroups: string[]
+  /** Confirmed result-table schema contract for collection planning. */
+  resultTableSchema?: ResultTableSchema | undefined
   toolCache: Map<string, string>
   turnTimer?: ReturnType<typeof setTimeout> | undefined
   approvalPending?: number | undefined
@@ -308,6 +319,7 @@ interface PersistedSession {
   runState?: AuthoringRunState
   loadedResourceGroups?: string[]
   fileAccess?: AuthoringChatFileAccess
+  resultTableSchema?: ResultTableSchema
 }
 
 type ChatEventInput = { type: string } & Record<string, unknown>
@@ -528,19 +540,20 @@ const TEXT_ATTACHMENT_EXTENSIONS = new Set([
   '.toml', '.sh', '.ps1',
 ])
 
-function processAttachments(
+async function processAttachments(
   attachments: readonly AuthoringChatAttachment[] | undefined,
-): {
+): Promise<{
   meta: Array<{
     name: string
     size: number
     mediaType?: string
     text?: boolean
     image?: boolean
+    schemaFile?: boolean
   }>
   promptText: string
   images: Array<{ name: string; mediaType: string; data: string }>
-} {
+}> {
   if (attachments == null || attachments.length === 0) {
     return { meta: [], promptText: '', images: [] }
   }
@@ -555,6 +568,7 @@ function processAttachments(
     mediaType?: string
     text?: boolean
     image?: boolean
+    schemaFile?: boolean
   }> = []
   const images: Array<{ name: string; mediaType: string; data: string }> = []
   for (const attachment of attachments) {
@@ -568,15 +582,35 @@ function processAttachments(
       throw new Error('附件总大小超过 8MB 限制')
     }
     const lower = name.toLowerCase()
-    const extension = lower.slice(lower.lastIndexOf('.'))
+    const dotIndex = lower.lastIndexOf('.')
+    const extension = dotIndex >= 0 ? lower.slice(dotIndex) : ''
     const mediaType = attachment.mediaType ?? ''
     const isImage =
       mediaType.startsWith('image/') ||
       ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(extension)
+    const isSpreadsheet = extension === '.xlsx' || extension === '.xls'
     const isText =
       !isImage &&
+      !isSpreadsheet &&
       ((mediaType.startsWith('text/') ?? false) ||
         TEXT_ATTACHMENT_EXTENSIONS.has(extension))
+    let schemaFile = false
+    if (isSpreadsheet) {
+      let hint
+      try {
+        hint = await parseResultSchemaFile(name, extension, buffer)
+      } catch (error) {
+        throw new Error(
+          `附件 ${name} 解析失败：${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        )
+      }
+      if (hint !== undefined) {
+        schemaFile = true
+        sections.push(formatResultSchemaHint(hint))
+      }
+    }
     if (isImage) {
       const normalizedType =
         mediaType === 'image/png' ||
@@ -601,12 +635,25 @@ function processAttachments(
         : {}),
       text: isText,
       ...(isImage ? { image: true } : {}),
+      ...(schemaFile ? { schemaFile: true } : {}),
     }
     meta.push(info)
     if (isText) {
+      if (['.csv', '.tsv', '.json'].includes(extension)) {
+        try {
+          const hint = await parseResultSchemaFile(name, extension, buffer)
+          if (hint !== undefined) sections.push(formatResultSchemaHint(hint))
+        } catch (error) {
+          sections.push(
+            `### ${name} 结构解析提示\n${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          )
+        }
+      }
       const text = buffer.toString('utf8').slice(0, 200_000)
       sections.push(`### ${name}\n\`\`\`\n${text}\n\`\`\``)
-    } else if (!isImage) {
+    } else if (!isImage && !schemaFile) {
       sections.push(
         `### ${name}\n[二进制附件，${buffer.byteLength} 字节；当前仅支持文本类附件内容提取]`,
       )
@@ -1235,7 +1282,14 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '如果用户明确要求采集/抓取/建立完整采集任务，按结构化蓝图补全标准流程；如果只是局部修改，不要自动补全未被要求的流程结构。不要调用未被要求的工具或增加未被要求的步骤。' +
       '如果用户指令只涉及局部修改，只做局部修改（优先精确补丁），并在回复中说明范围。\n' +
       '复杂需求先做结构化拆解，再进入节点规划：完整采集（例如用户只给出目标地址并要求采集）默认采用主流程 + 列表采集 + 详情采集三流程结构，数据表采用预采集表 + 结果表 + 已采集表三表设计。' +
-      '对于空任务/空流程的完整采集需求，优先直接调用一次 dm_chat_plan：planner 会生成结构化蓝图，自动创建缺失的数据表和主流程/列表/详情流程并逐流程生成计划，不要手动逐节点拼装，也不要在调用前手动建表。' +
+      '全新采集流程在调用 dm_chat_plan 前必须先确认结果表结构（字段名、字段类型、唯一键/去重键）：' +
+      '先检查任务已有数据表（加载 tables 资源组并调用 dm_chat_list_tables），优先采用用户已有结果表、用户文字说明或附件（CSV/TSV/JSON/文本/Markdown/Excel .xlsx 表头与样例行）；' +
+      '已有结果表直接沿用其现有字段与类型，不得覆盖已有表结构或删除记录；' +
+      '用户用文字或文件提供结构时，整理成字段名、类型、唯一键的候选并回显请用户确认（用户明确授权按建议直接做时才可直接采用）；' +
+      '用户未提供任何结构时，先探测入口页推导候选结果表结构并请用户确认，不能凭空猜测；' +
+      '用户未指定唯一键且无法确定数据 ID 时，默认建议使用落地页地址作为唯一键。' +
+      '确认后必须先调用 dm_chat_set_result_table_schema 记录确认后的结果表结构，再调用 dm_chat_plan；未确认结果表结构时禁止规划采集流程结果字段。' +
+      '对于空任务/空流程的完整采集需求，确认结果表结构后优先直接调用一次 dm_chat_plan：planner 会生成结构化蓝图，自动创建缺失的数据表和主流程/列表/详情流程并逐流程生成计划，不要手动逐节点拼装，也不要在调用前手动建表。' +
       '已有流程上新增子流程时仍可用 dm_chat_create_workflow 创建缺失流程，并为每个流程填写一句职责描述；主流程通过 workflow.run 调用子流程，数据通过表或明确参数交接。' +
       '单级或一次性任务不要过度拆分；局部修改保持原有流程结构。' +
       '用户要求复制现有流程或基于现有流程做变体时，调用 dm_chat_duplicate_workflow，不要重新逐节点搭建。\n' +
@@ -1561,7 +1615,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       throw new Error(`authoring chat session "${sessionId}" is unavailable`)
     }
     const model = handle.agent.model.current()
-    const processedAttachments = processAttachments(attachments)
+    const processedAttachments = await processAttachments(attachments)
     const turnId = randomUUID()
     session.currentTurnId = turnId
     session.turnError = undefined
@@ -1613,7 +1667,10 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
         session.autoApply
           ? 'auto（dm_chat_patch_workflow 和 dm_chat_plan 都会自动应用，不要向用户请求确认）'
           : 'manual（dm_chat_plan 只生成计划并等待用户确认；不要用 dm_chat_patch_workflow 直接应用，可仅 dryRun 预览）'
-      }。\n${describeFileAccess(session.fileAccess)}`
+      }。\n${describeFileAccess(session.fileAccess)}\n` +
+      (session.resultTableSchema !== undefined
+        ? `结果表结构（已确认）: ${JSON.stringify(session.resultTableSchema)}`
+        : '结果表结构：未确认（全新采集流程必须先确认并调用 dm_chat_set_result_table_schema 记录）。')
     await this.autoRememberFromUserMessage(taskId, text)
     const memoryPrompt = await this.memoryPromptFor(taskId, workflowId)
     const prompt =
@@ -1920,6 +1977,16 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
         }
         for (const record of raw.sessions ?? []) {
           if (this.sessions.has(record.info.sessionId)) continue
+          let resultTableSchema: ResultTableSchema | undefined
+          if (record.resultTableSchema !== undefined) {
+            try {
+              resultTableSchema = normalizeResultTableSchema(
+                record.resultTableSchema,
+              )
+            } catch {
+              resultTableSchema = undefined
+            }
+          }
           this.sessions.set(record.info.sessionId, {
             info: record.info,
             ...(record.harnessSessionId !== undefined
@@ -1937,6 +2004,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
             autoApply: record.autoApply !== false,
             fileAccess: normalizeFileAccess(record.fileAccess),
             runState: normalizeRunState(record.runState),
+            ...(resultTableSchema !== undefined ? { resultTableSchema } : {}),
             loadedResourceGroups: Array.isArray(record.loadedResourceGroups)
               ? record.loadedResourceGroups.filter(
                   (group): group is string => typeof group === 'string',
@@ -2775,6 +2843,9 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       fileAccess: session.fileAccess,
       runState: session.runState,
       loadedResourceGroups: session.loadedResourceGroups,
+      ...(session.resultTableSchema !== undefined
+        ? { resultTableSchema: session.resultTableSchema }
+        : {}),
     }))
   }
 
@@ -5365,9 +5436,142 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
         },
       }),
       defineTool({
+        name: 'dm_chat_set_result_table_schema',
+        description:
+          'Record the user-confirmed result table schema contract (fields, value types, uniqueKey) before planning a new collection flow. Use tableId to adopt an existing task table without overwriting its fields or records. For a new table, pass tableName, fields and uniqueKey. If the user has not confirmed the structure yet, echo the candidate fields/types/uniqueKey to the user in plain text and wait for confirmation first, unless the user explicitly authorized auto-decision. After recording, dm_chat_plan automatically uses this schema.',
+        parameters: {
+          tableId: {
+            type: 'string',
+            description:
+              'Existing task table id or exact table name. When set, existing fields and value types are adopted as the contract.',
+          },
+          tableName: {
+            type: 'string',
+            description:
+              'Result table display name for a new table; required unless tableId is set.',
+          },
+          uniqueKey: {
+            type: 'array',
+            description:
+              'Unique/dedup key field names; prefer a data ID, otherwise the landing page URL. Required for new tables; defaults to existing primary key when adopting an existing table.',
+            items: { type: 'string' },
+          },
+          fields: {
+            type: 'array',
+            description:
+              'Confirmed fields for a new table. Each item: { name, valueType, title?, description?, required? }. valueType must be string|integer|number|boolean|datetime|object|array.',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', required: true },
+                valueType: { type: 'string', required: true },
+                title: { type: 'string' },
+                description: { type: 'string' },
+                required: { type: 'boolean' },
+              },
+              additionalProperties: false,
+            },
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          const describeError = (error: unknown): string =>
+            error instanceof Error
+              ? error.message.replace(/^invalid workflow plan:\s*/u, '')
+              : String(error)
+          const tables = await service.listTaskTables(taskId)
+          const rawTableId =
+            typeof args.tableId === 'string' ? args.tableId.trim() : ''
+          if (rawTableId.length > 0) {
+            const table =
+              tables.find((item) => item.id === rawTableId) ??
+              tables.find(
+                (item) =>
+                  item.name.trim().toLowerCase() === rawTableId.toLowerCase(),
+              )
+            if (table === undefined) {
+              throw new Error(
+                `未找到数据表 "${rawTableId}"，请先加载 tables 资源组并调用 dm_chat_list_tables 查看已有表`,
+              )
+            }
+            const uniqueKey = Array.isArray(args.uniqueKey)
+              ? (args.uniqueKey as unknown[])
+                  .filter((item): item is string => typeof item === 'string')
+                  .map((item) => item.trim())
+                  .filter((item) => item.length > 0)
+              : undefined
+            let resultSchema: ResultTableSchema
+            try {
+              resultSchema = resultTableSchemaFromTable(
+                table,
+                uniqueKey !== undefined && uniqueKey.length > 0
+                  ? uniqueKey
+                  : undefined,
+              )
+            } catch (error) {
+              throw new Error(`结果表结构无效：${describeError(error)}`)
+            }
+            session.resultTableSchema = resultSchema
+            chat.scheduleSave()
+            return json({
+              ok: true,
+              source: 'existing-table',
+              resultSchema,
+              hint: '已确认采用任务已有结果表；规划时只会补齐确认后的缺失字段，不会删除已有字段或记录。',
+            })
+          }
+          const tableName =
+            typeof args.tableName === 'string' ? args.tableName.trim() : ''
+          if (tableName.length === 0) {
+            throw new Error('新建结果表需要提供 tableName 和 fields；使用已有表请传 tableId')
+          }
+          const fields = Array.isArray(args.fields)
+            ? (args.fields as unknown[])
+            : []
+          if (fields.length === 0) {
+            throw new Error('新建结果表需要提供非空的 fields 数组')
+          }
+          const uniqueKey = Array.isArray(args.uniqueKey)
+            ? (args.uniqueKey as unknown[])
+                .filter((item): item is string => typeof item === 'string')
+                .map((item) => item.trim())
+                .filter((item) => item.length > 0)
+            : []
+          const existing = tables.find(
+            (item) => item.name.trim().toLowerCase() === tableName.toLowerCase(),
+          )
+          if (existing !== undefined) {
+            throw new Error(
+              `任务中已存在同名数据表 "${existing.name}" (id=${existing.id})；如需使用已有表请传 tableId，否则请更换结果表名称`,
+            )
+          }
+          let resultSchema: ResultTableSchema
+          try {
+            resultSchema = normalizeResultTableSchema({
+              tableName,
+              uniqueKey,
+              fields,
+            })
+          } catch (error) {
+            throw new Error(`结果表结构无效：${describeError(error)}`)
+          }
+          session.resultTableSchema = resultSchema
+          chat.scheduleSave()
+          return json({
+            ok: true,
+            source: 'new-table',
+            resultSchema,
+            hint: '结果表结构已确认为数据契约；后续规划将按此结构创建/使用结果表，不得增删未确认字段。',
+          })
+        },
+      }),
+      defineTool({
         name: 'dm_chat_plan',
         description:
-          'Create a validated workflow plan and, in default auto mode, apply it immediately. Use for new multi-node workflows or complex restructuring. The planner first builds a structural blueprint (workflow roles, data tables, ordered stages) and only loads capabilities needed by each stage. For a full collection from scratch it may auto-create the standard main/list/detail workflows and pre-collection, result, and collected tables. Before planning, gather focused context with dm_chat_read_workflow/dm_chat_find_related_nodes, check all configured WebAPI methods (dm_chat_list_webapis; users may add new API providers/methods at any time), prefer Playwright browser nodes for website collection, api.method for configured WebAPI methods, and data.* nodes for ordinary data shaping. Playwright HTTP requests must be preceded by Playwright open. Pass the user request verbatim as goal; put concise findings in analysis and relevant node ids in focusNodeIds. In auto mode do not ask the user to confirm; report applied=true and the resulting revision. Never expand scope beyond the user request.',
+          'Create a validated workflow plan and, in default auto mode, apply it immediately. Use for new multi-node workflows or complex restructuring. The planner first builds a structural blueprint (workflow roles, data tables, ordered stages) and only loads capabilities needed by each stage. For a new full collection flow, confirm the result table schema with the user first and call dm_chat_set_result_table_schema; planning is rejected without a confirmed result table schema. For a full collection from scratch it may auto-create the standard main/list/detail workflows and pre-collection, result, and collected tables. Before planning, gather focused context with dm_chat_read_workflow/dm_chat_find_related_nodes, check all configured WebAPI methods (dm_chat_list_webapis; users may add new API providers/methods at any time), prefer Playwright browser nodes for website collection, api.method for configured WebAPI methods, and data.* nodes for ordinary data shaping. Playwright HTTP requests must be preceded by Playwright open. Pass the user request verbatim as goal; put concise findings in analysis and relevant node ids in focusNodeIds. In auto mode do not ask the user to confirm; report applied=true and the resulting revision. Never expand scope beyond the user request.',
         parameters: {
           goal: {
             type: 'string',
@@ -5430,6 +5634,9 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
             taskId,
             workflowId: targetWorkflowId,
             goal,
+            ...(session.resultTableSchema !== undefined
+              ? { resultSchema: session.resultTableSchema }
+              : {}),
             ...(typeof args.maxSteps === 'number' &&
             Number.isFinite(args.maxSteps)
               ? { maxSteps: Math.max(1, Math.trunc(args.maxSteps)) }

@@ -21,6 +21,11 @@ import {
   PlanValidationError,
   type WorkflowPlan,
 } from './schema.ts'
+import {
+  normalizeResultTableSchema,
+  resultSchemaToBlueprintFields,
+  type ResultTableSchema,
+} from './result_schema.ts'
 
 export const BLUEPRINT_TASK_TYPES = [
   'collection',
@@ -109,6 +114,8 @@ export interface PlanningBrief {
     siteName?: string
   }
   userConstraints: PlanningConstraint[]
+  /** Confirmed result-table contract for new collection flows. */
+  resultSchema?: ResultTableSchema
 }
 
 export interface BlueprintField {
@@ -341,6 +348,8 @@ export const WORKFLOW_BLUEPRINT_JSON_SCHEMA = {
 /** Resources and hints available while deriving a planning brief. */
 export interface PlanningBriefOptions {
   goal: string
+  /** Confirmed result-table schema contract; required for new collection flows. */
+  resultSchema?: ResultTableSchema
   analysis?: string
   focusNodeIds?: string[]
   workflow?: unknown
@@ -587,6 +596,10 @@ export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief
       siteName = undefined
     }
   }
+  const resultSchema =
+    options.resultSchema !== undefined
+      ? normalizeResultTableSchema(options.resultSchema)
+      : undefined
   return {
     goal,
     planningMode:
@@ -602,6 +615,7 @@ export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief
         }
       : {}),
     userConstraints: constraints,
+    ...(resultSchema !== undefined ? { resultSchema } : {}),
   }
 }
 
@@ -759,6 +773,14 @@ export function buildBlueprintPrompt(
                 : ''),
           )
           .join('\n'),
+    ...(brief.resultSchema !== undefined
+      ? [
+          '',
+          '## Confirmed result table schema (contract)',
+          JSON.stringify(brief.resultSchema, null, 2),
+          'This schema is confirmed by the user and is the data contract for the result table. Use this exact tableName, tableId (when present), uniqueKey and fields for the table with role "result". Do not add, remove or rename result fields. Only add fields after the user explicitly reconfirms the schema.',
+        ]
+      : []),
     '',
     '## Configured WebAPI methods',
     webApis.length === 0
@@ -802,6 +824,7 @@ export function buildBlueprintPrompt(
     '  - result（结果表）: primary key matches pre_collection, stores normalized result fields.',
     '  - collected_marker（已采集表）: primary key matches pre_collection, marks processed items to skip duplicates.',
     '  If exact site fields are unknown, create a minimal skeleton with ID/URL/status/timestamp fields and record the assumption.',
+    '- When Confirmed result table schema (contract) is present, the table with role "result" must match it exactly (tableName, existingTableId when tableId is supplied, primaryKey = uniqueKey, fields = confirmed fields). Never invent additional result fields or drop confirmed fields. Only add confirmed missing fields to an existing table; never delete its existing fields or records.',
     '- For existing workflows or focused/location-only changes, preserve the existing structure and scope; do not force the standard template.',
     '- Data tables: reuse existing task tables when name/role matches and set existingTableId. For new tables set name, role, primaryKey, and typed fields. The runtime will auto-create missing tables and add missing fields.',
     '- Tables and stages must use stable names/ids. Bind table stages with bindings.tableName or bindings.tableId.',
@@ -1169,6 +1192,54 @@ function ensurePrimaryKeyFields(table: BlueprintTable): void {
   }
 }
 
+/** Force the blueprint's result table to match the confirmed schema. */
+function applyResultSchemaContract(
+  tables: BlueprintTable[],
+  schema: ResultTableSchema,
+): void {
+  const normalizedName = schema.tableName.trim().toLowerCase()
+  let result =
+    schema.tableId !== undefined
+      ? tables.find(
+          (table) =>
+            table.role === 'result' &&
+            table.existingTableId === schema.tableId,
+        )
+      : undefined
+  result ??= tables.find((table) => table.role === 'result')
+  if (result === undefined) {
+    result = {
+      role: 'result',
+      name: schema.tableName,
+      primaryKey: [...schema.uniqueKey],
+      fields: resultSchemaToBlueprintFields(schema),
+      ...(schema.tableId !== undefined
+        ? { existingTableId: schema.tableId }
+        : {}),
+    }
+    tables.push(result)
+  } else {
+    result.name = schema.tableName
+    result.primaryKey = [...schema.uniqueKey]
+    result.fields = resultSchemaToBlueprintFields(schema)
+    if (schema.tableId !== undefined) {
+      result.existingTableId = schema.tableId
+    } else {
+      delete result.existingTableId
+    }
+  }
+  for (let index = tables.length - 1; index >= 0; index -= 1) {
+    const table = tables[index]!
+    if (table === result) continue
+    if (
+      table.role === 'result' ||
+      table.name.trim().toLowerCase() === normalizedName
+    ) {
+      tables.splice(index, 1)
+    }
+  }
+}
+
 /**
  * Normalize model blueprint output: valid capability groups, required
  * collection structure, Playwright-open ordering, and mandatory bindings.
@@ -1224,6 +1295,15 @@ export function normalizeWorkflowBlueprint(
     normalized.taskType === 'collection' &&
     context.brief.planningMode === 'full' &&
     context.hasExistingStructure !== true
+
+  if (standardCollection && context.brief.resultSchema === undefined) {
+    throw new PlanValidationError([
+      'resultSchema is required for a new full collection flow: confirm the result table fields, value types and uniqueKey before blueprint planning',
+    ])
+  }
+  if (context.brief.resultSchema !== undefined) {
+    applyResultSchemaContract(normalized.tables, context.brief.resultSchema)
+  }
 
   if (standardCollection) {
     const ensureWorkflow = (

@@ -93,6 +93,8 @@ export interface PlanWorkflowOptions {
   analysis?: string
   /** Precomputed planning brief; derived from the goal when omitted. */
   planningBrief?: PlanningBrief
+  /** Confirmed result-table schema contract for new collection flows. */
+  resultSchema?: import('./result_schema.ts').ResultTableSchema
   /** User-confirmed task memories injected into blueprint and node planning. */
   taskMemories?: TaskMemoryEntry[]
   /** Precomputed workflow blueprint; generated before planning when omitted. */
@@ -411,6 +413,10 @@ export function buildPlannerPrompt(
     '  autoAddFields=false to reject fields not present in the schema.',
     '  data.table_delete removes the whole table; data.table_clear only',
     '  removes rows and keeps the schema.',
+    '- When the Workflow blueprint declares a confirmed table schema (especially',
+    '  the result table), write only its declared fields and do not invent, rename',
+    '  or drop fields. Prefer data.table_write autoAddFields=false (other than',
+    '  unavoidable schema provisioning) and leave unavailable fields empty/null.',
     '- mcp.call "server" must use a server id from MCP tools and "tool" must',
     '  use one of that server\'s tool names. Never invent MCP servers or tools.',
     '- api.method "method" must use a method id from Task WebAPI methods.',

@@ -1,5 +1,6 @@
 /** DataMarten workflow planner. */
 export * from './schema.ts'
+export * from './result_schema.ts'
 export * from './plan_commands.ts'
 export * from './patch_commands.ts'
 export * from './compile_check.ts'

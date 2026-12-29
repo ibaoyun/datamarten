@@ -30,7 +30,8 @@
     "@datamarten/planner": "workspace:*",
     "@datamarten/service": "workspace:*",
     "@datamarten/storage": "workspace:*",
-    "@modelcontextprotocol/client": "2.2.0"
+    "@modelcontextprotocol/client": "2.2.0",
+    "exceljs": "4.4.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.2.1 <5",

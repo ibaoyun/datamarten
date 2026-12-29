@@ -68,6 +68,10 @@ import {
   type WorkflowCompileIssue,
 } from './compile_check.ts'
 import type { WorkflowPlan } from './schema.ts'
+import {
+  normalizeResultTableSchema,
+  type ResultTableSchema,
+} from './result_schema.ts'
 
 export interface AuthoringServiceOptions {
   service: WorkflowService
@@ -104,6 +108,8 @@ export interface CreateAuthoringPlanInput {
   analysis?: string
   /** Optional precomputed planning brief. */
   planningBrief?: PlanningBrief
+  /** Confirmed result-table schema contract for collection planning. */
+  resultSchema?: ResultTableSchema
   /** Optional precomputed workflow blueprint. */
   blueprint?: WorkflowBlueprint
   /** Optional task memories; loaded from taskMemoryStore when omitted. */
@@ -286,17 +292,28 @@ export class AuthoringService {
       webApiDocument,
       mcpDocument,
     )
+    const rawResultSchema =
+      input.resultSchema ?? input.planningBrief?.resultSchema
+    const resultSchema =
+      rawResultSchema !== undefined
+        ? normalizeResultTableSchema(rawResultSchema)
+        : undefined
     const brief: PlanningBrief =
-      input.planningBrief ??
-      buildPlanningBrief({
-        goal: input.goal,
-        ...(input.analysis !== undefined ? { analysis: input.analysis } : {}),
-        ...(input.focusNodeIds !== undefined
-          ? { focusNodeIds: input.focusNodeIds }
-          : {}),
-        workflow: initialReadModel,
-        ...initialResources,
-      })
+      input.planningBrief !== undefined
+        ? {
+            ...input.planningBrief,
+            ...(resultSchema !== undefined ? { resultSchema } : {}),
+          }
+        : buildPlanningBrief({
+            goal: input.goal,
+            ...(input.analysis !== undefined ? { analysis: input.analysis } : {}),
+            ...(input.focusNodeIds !== undefined
+              ? { focusNodeIds: input.focusNodeIds }
+              : {}),
+            workflow: initialReadModel,
+            ...initialResources,
+            ...(resultSchema !== undefined ? { resultSchema } : {}),
+          })
     const blueprintResult =
       input.blueprint !== undefined
         ? undefined
@@ -309,6 +326,7 @@ export class AuthoringService {
               hasExistingStructure: targetHasExistingStructure,
               taskMemories,
               ...initialResources,
+              ...(resultSchema !== undefined ? { resultSchema } : {}),
               ...(input.analysis !== undefined
                 ? { analysis: input.analysis }
                 : {}),

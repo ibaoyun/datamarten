@@ -1147,6 +1147,7 @@ class _AuthoringChatPanelState extends State<AuthoringChatPanel> {
         'json',
         'csv',
         'tsv',
+        'xlsx',
         'log',
         'yaml',
         'yml',
@@ -1190,6 +1191,9 @@ class _AuthoringChatPanelState extends State<AuthoringChatPanel> {
     final lower = name.toLowerCase();
     if (lower.endsWith('.json')) return 'application/json';
     if (lower.endsWith('.csv')) return 'text/csv';
+    if (lower.endsWith('.xlsx')) {
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    }
     if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
       return 'text/markdown';
     }

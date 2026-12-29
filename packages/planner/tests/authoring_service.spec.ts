@@ -20,6 +20,7 @@ import {
 } from '@datamarten/service'
 import {
   AuthoringService,
+  PlanValidationError,
   type WorkflowBlueprint,
   type WorkflowPlan,
 } from '../src/index.ts'
@@ -539,6 +540,15 @@ describe('AuthoringService', () => {
       workflowId,
       goal,
       blueprint,
+      resultSchema: {
+        tableName: '招标公告结果',
+        uniqueKey: ['公告ID'],
+        fields: [
+          { name: '公告ID', valueType: 'string' },
+          { name: '公告标题', valueType: 'string' },
+          { name: '发布时间', valueType: 'datetime' },
+        ],
+      },
       planningBrief: {
         goal,
         planningMode: 'full',
@@ -577,8 +587,18 @@ describe('AuthoringService', () => {
     ).toBe(true)
     const createdTables = await service.listTaskTables(taskId)
     expect(createdTables.map((item) => item.name)).toEqual(
-      expect.arrayContaining(['预采集表', '结果表', '已采集表']),
+      expect.arrayContaining(['预采集表', '招标公告结果', '已采集表']),
     )
+    const resultTable = plan.blueprint?.tables.find(
+      (item) => item.role === 'result',
+    )
+    expect(resultTable?.name).toBe('招标公告结果')
+    expect(resultTable?.primaryKey).toEqual(['公告ID'])
+    expect(resultTable?.fields.map((item) => item.name)).toEqual([
+      '公告ID',
+      '公告标题',
+      '发布时间',
+    ])
     const task = await service.getTask(taskId)
     expect(task.workflows).toHaveLength(3)
     expect(plan.subplans).toHaveLength(3)
@@ -605,5 +625,87 @@ describe('AuthoringService', () => {
       ),
     ).toBe(true)
     expect(taskAfter.activeWorkflowId).toBe(workflowId)
+  })
+
+  it('requires a confirmed result schema before planning a new collection flow', async () => {
+    const { authoring, taskId, workflowId } = await setup([])
+    const blueprint: WorkflowBlueprint = {
+      taskType: 'collection',
+      summary: '采集招标公告',
+      workflows: [
+        { role: 'main', name: '主流程', responsibility: '编排采集' },
+      ],
+      tables: [],
+      stages: [],
+      assumptions: [],
+      openQuestions: [],
+    }
+    await expect(
+      authoring.plan({
+        taskId,
+        workflowId,
+        goal: '采集 https://example.com/notices',
+        blueprint,
+      }),
+    ).rejects.toBeInstanceOf(PlanValidationError)
+  })
+
+  it('adds only confirmed missing result fields to an existing table', async () => {
+    const tables = new MemoryTableProvider()
+    const { service, authoring, taskId, workflowId } = await setup(
+      [{ text: 'plan', structured: validPlan }],
+      { tables },
+    )
+    const existing = await service.createTaskTable(taskId, '公告结果', [
+      { name: '公告ID', valueType: 'string', isPrimaryKey: true },
+      { name: '旧字段', valueType: 'string' },
+    ])
+    const blueprint: WorkflowBlueprint = {
+      taskType: 'other',
+      summary: '使用已有结果表',
+      workflows: [
+        { role: 'main', name: '主流程', responsibility: '执行目标。' },
+      ],
+      tables: [
+        {
+          role: 'result',
+          name: '公告结果',
+          primaryKey: ['公告ID'],
+          fields: [{ name: '公告ID', valueType: 'string' }],
+        },
+      ],
+      stages: [],
+      assumptions: [],
+      openQuestions: [],
+    }
+    const plan = await authoring.plan({
+      taskId,
+      workflowId,
+      goal: validPlan.goal,
+      blueprint,
+      resultSchema: {
+        tableId: existing.id,
+        tableName: '公告结果',
+        uniqueKey: ['公告ID'],
+        fields: [
+          { name: '公告ID', valueType: 'string' },
+          { name: '公告标题', valueType: 'string' },
+          { name: '发布时间', valueType: 'datetime' },
+        ],
+      },
+    })
+    expect(
+      plan.blueprint?.tables.find((table) => table.role === 'result')
+        ?.existingTableId,
+    ).toBe(existing.id)
+    const updated = (await service.listTaskTables(taskId)).find(
+      (table) => table.id === existing.id,
+    )
+    expect(updated?.fields.map((field) => field.name)).toEqual([
+      '公告ID',
+      '旧字段',
+      '公告标题',
+      '发布时间',
+    ])
   })
 })
