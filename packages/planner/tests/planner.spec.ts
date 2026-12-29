@@ -13,6 +13,7 @@ import {
 } from '@datamarten/core'
 import { registerBuiltinNodes } from '@datamarten/builtin'
 import {
+  buildBlueprintPrompt,
   buildPlannerPrompt,
   buildPlanningBrief,
   classifyPlanIssues,
@@ -1902,6 +1903,143 @@ describe('workflow planner', () => {
         expect.objectContaining({ kind: 'mustUsePlaywright' }),
       ]),
     )
+  })
+
+  it('does not infer a mandatory WebAPI from negated analysis mentions or keyword overlap', () => {
+    const webApis = [
+      {
+        id: 'method-list',
+        providerName: '蓝伏豚知识库',
+        name: '招标公告列表',
+        title: '招标公告列表',
+        httpMethod: 'GET',
+        path: '/zb/gg/list',
+      },
+      {
+        id: 'method-submit',
+        providerName: '蓝伏豚知识库',
+        name: '招标公告',
+        title: '招标公告',
+        httpMethod: 'POST',
+        path: '/zb/gg/post',
+      },
+    ]
+    const brief = buildPlanningBrief({
+      goal: '帮我编制https://ynkl.srm-a.gyuncai.com/portal/list?chnlcode=tender中招标公告的采集流程，最多采集10页。',
+      analysis:
+        '主流程仅清空结果表后调用过渡页采集流程，不提取页面数据。不用 api.method（未配置可用 WebAPI）；网络响应无可复用 JSON 接口，走 Playwright DOM 采集。',
+      webApis,
+    })
+    expect(
+      brief.userConstraints.some(
+        (constraint) => constraint.kind === 'mustUseWebApi',
+      ),
+    ).toBe(false)
+  })
+
+  it('ignores negated or questioned WebAPI mentions in the goal', () => {
+    const webApis = [
+      {
+        id: 'method-list',
+        providerName: '蓝伏豚知识库',
+        name: '招标公告列表',
+        title: '招标公告列表',
+        httpMethod: 'GET',
+        path: '/zb/gg/list',
+      },
+    ]
+    for (const goal of [
+      '采集 https://example.com/notices 的招标公告列表，不要调用蓝伏豚知识库的招标公告列表接口，只用浏览器采集。',
+      '我不理解你为什么要用蓝伏豚知识库的招标公告列表接口，改成只从网站采集。',
+    ]) {
+      const brief = buildPlanningBrief({ goal, analysis: '', webApis })
+      expect(
+        brief.userConstraints.some(
+          (constraint) => constraint.kind === 'mustUseWebApi',
+        ),
+      ).toBe(false)
+    }
+  })
+
+  it('binds only the explicitly named configured WebAPI method', () => {
+    const webApis = [
+      {
+        id: 'method-list',
+        providerName: '蓝伏豚知识库',
+        name: '招标公告列表',
+        title: '招标公告列表',
+        httpMethod: 'GET',
+        path: '/zb/gg/list',
+      },
+      {
+        id: 'method-submit',
+        providerName: '蓝伏豚知识库',
+        name: '招标公告',
+        title: '招标公告',
+        httpMethod: 'POST',
+        path: '/zb/gg/post',
+      },
+    ]
+    const brief = buildPlanningBrief({
+      goal: '采集 https://example.com/notices 并调用蓝伏豚知识库的招标公告接口提交结果',
+      webApis,
+    })
+    expect(
+      brief.userConstraints
+        .filter((constraint) => constraint.kind === 'mustUseWebApi')
+        .map((constraint) => constraint.value),
+    ).toEqual(['method-submit'])
+
+    const ambiguous = buildPlanningBrief({
+      goal: '采集 https://example.com/notices 后请调用接口处理结果',
+      webApis,
+    })
+    expect(
+      ambiguous.userConstraints.some(
+        (constraint) => constraint.kind === 'mustUseWebApi',
+      ),
+    ).toBe(false)
+  })
+
+  it('treats configured WebAPI methods as optional in blueprint and planner prompts', () => {
+    const webApis = [
+      {
+        id: 'method-list',
+        providerName: '蓝伏豚知识库',
+        name: '招标公告列表',
+        title: '招标公告列表',
+        httpMethod: 'GET',
+        path: '/zb/gg/list',
+      },
+    ]
+    const brief = buildPlanningBrief({
+      goal: '采集 https://example.com/notices 中招标公告列表',
+      webApis,
+    })
+    const blueprintPrompt = buildBlueprintPrompt(
+      {
+        goal: brief.goal,
+        catalog: catalog(),
+        runtime: {
+          async run() {
+            throw new Error('unused')
+          },
+        },
+        webApis,
+      },
+      brief,
+    )
+    expect(blueprintPrompt).toContain('OPTIONAL resources, not required steps')
+    expect(blueprintPrompt).toContain('never add an unrelated reference/list API call')
+    const plannerPrompt = buildPlannerPrompt({
+      goal: brief.goal,
+      catalog: catalog(),
+      webApis,
+    }).prompt
+    expect(plannerPrompt).toContain(
+      'These are optional configured resources, not required steps.',
+    )
+    expect(plannerPrompt).toContain('Use api.method ONLY when')
   })
 
   it('selects only blueprint-requested capability groups', () => {

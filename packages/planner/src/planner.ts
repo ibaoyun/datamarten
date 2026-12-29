@@ -364,8 +364,8 @@ export function buildPlannerPrompt(
     '## Task WebAPI methods',
     options.webApis === undefined || options.webApis.length === 0
       ? '(none)'
-      : options.webApis
-          .map(
+      : [
+          ...options.webApis.map(
             (method) =>
               `- ${method.id} — ${method.providerName ?? ''}` +
               `${method.providerName == null ? '' : ' / '}` +
@@ -375,8 +375,9 @@ export function buildPlannerPrompt(
               method.inputParams.length === 0
                 ? ''
                 : ` — inputs: ${method.inputParams.join(', ')}`),
-          )
-          .join('\n'),
+          ),
+          'These are optional configured resources, not required steps. Do not add an api.method step unless the goal or Planning brief explicitly requires it.',
+        ].join('\n'),
     '',
     '## MCP tools',
     options.mcpTools === undefined || options.mcpTools.length === 0
@@ -556,13 +557,19 @@ export function buildPlannerPrompt(
     '  table writing in transition_collect, and one-row landing extraction, merge,',
     '  result writing, and collected marking in landing_collect. Do not duplicate',
     '  the whole pipeline in main or move landing collection into main.',
-    '- Before choosing a network node, check Task WebAPI methods. When a',
-    '  configured WebAPI method matches the required service or endpoint, you',
-    '  MUST use api.method with its exact method id. Never replace configured',
-    '  WebAPI methods with http.request or browser.playwright.request.',
-    '- For a configured WebAPI method, use api.method with the exact method id.',
-    '  Only use raw http.request/browser.playwright.request for arbitrary',
-    '  website APIs that have no configured WebAPI method.',
+    '- Use api.method ONLY when the Plan Goal / Planning brief explicitly requires',
+    '  calling a configured WebAPI method (mustUseWebApi or',
+    '  bindings.webApiMethodId) or the user explicitly requested an already',
+    '  configured WebAPI service/interface. Configured WebAPI methods are',
+    '  optional resources, not required steps: never add an api.method node',
+    '  merely because a configured method name shares keywords with the goal,',
+    '  page content, or task description, and never add a reference-data/list',
+    '  API call to a website collection flow unless the user explicitly asked for it.',
+    '- When a user-requested call corresponds to a configured WebAPI method, use',
+    '  api.method with its exact method id; never replace that requested call',
+    '  with http.request or browser.playwright.request. Use raw',
+    '  http.request/browser.playwright.request only for arbitrary website APIs',
+    '  that have no configured WebAPI method.',
     '- Website collection defaults to Playwright browser nodes: use',
     '  browser.playwright.open/goto/wait/click/fill/scroll/select and read pages',
     '  via browser.playwright.get_element_html/get_attribute/get_page_info/snapshot/eval.',

@@ -1371,10 +1371,10 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       'flow.output 只用于任务级输出。\n' +
       '只调用完成任务所必需的工具：用户没有要求联网检索或分析网站时，不要主动 web_search；' +
       '用户没有提供 URL 时，不要猜测地址或调用 inspect 工具。\n' +
-      'WebAPI 方法识别：任务涉及调用已接入的业务系统、知识库或平台接口时，先加载 webapi 资源工具并查询 dm_chat_list_webapis / dm_chat_get_webapi_method；' +
-      '用户消息中明确点名某个已配置的 WebAPI 服务、知识库或接口时，这是硬约束：必须从当前任务可用的 WebAPI 配置中查找该服务对应的接口方法（包括用户新建的 API 接入），按名称匹配度选择最匹配的方法，并使用 api.method 节点引用其 methodId，不得忽略，也不得改用 PW HTTP 请求或普通 HTTP 请求绕过。' +
-      '只要存在匹配的已定义 WebAPI 方法，就必须使用 api.method 节点并引用其 methodId；计划生成后 planner 会校验该约束。' +
-      'api.method 仅用于 WebAPI 管理中已定义的方法；任意未定义网站接口才使用 Playwright HTTP 请求或 HTTP 请求。\n' +
+      'WebAPI 使用原则：已配置的 WebAPI 服务/方法是可选资源，不是默认步骤。只有当用户在当前消息中明确要求调用某个已配置的 WebAPI 服务或接口方法时，才加载 webapi 资源工具并查询 dm_chat_list_webapis / dm_chat_get_webapi_method；用户明确点名某个已配置的服务/接口（包括用户新建的 API 接入）时，必须从当前任务可用的 WebAPI 配置中选择匹配的接口方法，并使用 api.method 节点引用其 methodId，不得忽略，也不得改用 PW HTTP 请求或普通 HTTP 请求绕过。' +
+      '如果用户只是要求采集/抓取网站内容，即使任务描述、标题、历史记忆、页面内容或已配置的 WebAPI 名称里出现“知识库”“招标公告”等相同关键词，也不要主动查找或加入 WebAPI 节点；不得把名称相近的已定义 WebAPI 当作参考数据源或必需步骤插入流程。' +
+      '只有用户明确要求调用接口时，计划生成后 planner 才会校验该约束；不要为了“可能有用”额外加入接口调用。' +
+      'api.method 仅用于 WebAPI 管理中已定义且用户明确要求使用的方法；未定义网站接口才使用 Playwright HTTP 请求或 HTTP 请求。\n' +
       '网页采集默认优先使用 Playwright 浏览器节点：打开页面、等待、点击/翻页、填写、选择、读取页面/元素 HTML、属性、页面信息；' +
       '读取页面 HTML 源码或元素 HTML 必须使用 browser.playwright.get_element_html（整页 HTML 可留空 selector 或传 ["html"]/["body"]，需要外层标签时设 outer=true），不要用 script.run 写脚本发起请求或拼接 HTML 来获取页面 HTML；' +
       '需要调用接口时，若依赖浏览器登录态、Cookie、页面渲染或反爬环境，优先使用 browser.playwright.request（PW HTTP 请求）复用浏览器会话；' +
@@ -4826,7 +4826,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       defineTool({
         name: 'dm_chat_list_webapis',
         description:
-          'List globally managed WebAPI providers and methods. Use before creating or referencing a WebAPI method.',
+          'List globally managed WebAPI providers and methods. Query only when the user explicitly asks to call a configured WebAPI or manage WebAPI definitions; not needed for ordinary website collection. Use before creating or referencing a WebAPI method.',
         parameters: {},
         output: {
           schema: { type: 'string' },
@@ -6503,7 +6503,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       defineTool({
         name: 'dm_chat_plan',
         description:
-          'Create a validated workflow plan and, in default auto mode, apply it immediately. Use for new multi-node workflows or complex restructuring. The planner first builds a structural blueprint (workflow roles, data tables, ordered stages) and only loads capabilities needed by each stage. For a new full collection flow, confirm the result table schema with the user first and call dm_chat_set_result_table_schema, and identify the entry page role by capturing/analyzing a local page snapshot and calling dm_chat_save_entry_probe_report; planning is rejected without a confirmed result table schema and entry probe report. For transition/list entry it auto-creates the standard main / transition_collect (过渡页采集) / landing_collect (落地页采集) workflows and transition, result, and collected_marker tables; for direct landing entry it creates main / landing_collect and result / collected_marker only. Before planning, gather focused context with dm_chat_read_workflow/dm_chat_find_related_nodes, check all configured WebAPI methods (dm_chat_list_webapis; users may add new API providers/methods at any time), prefer Playwright browser nodes for website collection, api.method for configured WebAPI methods, and data.* nodes for ordinary data shaping. Playwright HTTP requests must be preceded by Playwright open. Pass the user request verbatim as goal; put concise findings in analysis and relevant node ids in focusNodeIds. In auto mode do not ask the user to confirm; report applied=true and the resulting revision. Never expand scope beyond the user request.',
+          'Create a validated workflow plan and, in default auto mode, apply it immediately. Use for new multi-node workflows or complex restructuring. The planner first builds a structural blueprint (workflow roles, data tables, ordered stages) and only loads capabilities needed by each stage. For a new full collection flow, confirm the result table schema with the user first and call dm_chat_set_result_table_schema, and identify the entry page role by capturing/analyzing a local page snapshot and calling dm_chat_save_entry_probe_report; planning is rejected without a confirmed result table schema and entry probe report. For transition/list entry it auto-creates the standard main / transition_collect (过渡页采集) / landing_collect (落地页采集) workflows and transition, result, and collected_marker tables; for direct landing entry it creates main / landing_collect and result / collected_marker only. Before planning, gather focused context with dm_chat_read_workflow/dm_chat_find_related_nodes. Use configured WebAPI methods ONLY when the user explicitly asks to call a configured service/interface (check with dm_chat_list_webapis then; users may add new API providers/methods at any time); do not add API steps for an ordinary website collection merely because a configured method name shares keywords, and never insert an unrequested reference or list API call. Prefer Playwright browser nodes for website collection, api.method only for user-requested configured WebAPI methods, and data.* nodes for ordinary data shaping. Playwright HTTP requests must be preceded by Playwright open. Pass the user request verbatim as goal; put concise findings in analysis and relevant node ids in focusNodeIds. In auto mode do not ask the user to confirm; report applied=true and the resulting revision. Never expand scope beyond the user request.',
         parameters: {
           goal: {
             type: 'string',

@@ -475,25 +475,57 @@ function methodRelevance(
   return score
 }
 
+/**
+ * Remove URL fragments and negated/questioned API clauses from the user goal.
+ * Only a positive user request in the goal itself may create a mandatory
+ * WebAPI constraint; planner analysis often contains phrases like
+ * "不用 api.method（未配置可用 WebAPI）" that are not user requirements.
+ */
+function stripNegatedApiMentions(raw: string): string {
+  return raw
+    .replace(/https?:\/\/[^\s<>"'）)\]】，。；;]+/giu, ' ')
+    .replace(
+      /(?:不要|不用|不使用|不调用|不再调用|无需|不需要|不必|禁止|避免|勿用|别用|取消|去掉|删除|移除)[^。；;\n]{0,28}?(?:web\s*api|(?<![a-z])api(?![a-z])|接口(?:方法|节点)?|知识库)[^。；;\n]*/giu,
+      ' ',
+    )
+    .replace(
+      /(?:没有|未)(?:配置|接入|提供|找到|发现|使用|有)[^。；;\n]{0,24}?(?:web\s*api|(?<![a-z])api(?![a-z])|接口(?:方法|节点)?|知识库)[^。；;\n]*/giu,
+      ' ',
+    )
+    .replace(
+      /(?:为什么|为何|怎么)[^。；;\n]{0,24}?(?:用|调用|使用|加|添加)[^。；;\n]{0,16}?(?:web\s*api|(?<![a-z])api(?![a-z])|接口(?:方法|节点)?|知识库)[^。；;\n]*/giu,
+      ' ',
+    )
+}
+
+function hasExplicitApiDirective(text: string): boolean {
+  return /(?:调用|使用|通过|用|请求|接入|采用|借助|走|改成|改为|换成|替换为)[^。；;\n]{0,24}?(?:web\s*api|(?<![a-z])api(?![a-z])|接口(?:方法|节点)?)/iu.test(
+    text,
+  )
+}
+
 /** Extract user constraints and matched resources from a planning request. */
 export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief {
   const goal = options.goal
   const intentText = `${goal}\n${options.analysis ?? ''}`
-  const normalizedIntent = normalizeText(intentText)
   const constraints: PlanningConstraint[] = []
   const webApis = options.webApis ?? []
 
+  const explicitGoalText = stripNegatedApiMentions(goal)
+  const normalizedExplicitGoal = normalizeText(explicitGoalText)
   const explicitApiIntent =
-    /(?:web\s*api|api|接口|知识库|插件接口|接口方法)/iu.test(intentText)
+    webApis.length > 0 && hasExplicitApiDirective(explicitGoalText)
   const providerMatches = new Map<string, string>()
-  for (const method of webApis) {
-    const providerName = method.providerName?.trim()
-    if (
-      providerName !== undefined &&
-      providerName.length >= 2 &&
-      includesName(normalizedIntent, providerName)
-    ) {
-      providerMatches.set(providerName, providerName)
+  if (explicitApiIntent) {
+    for (const method of webApis) {
+      const providerName = method.providerName?.trim()
+      if (
+        providerName !== undefined &&
+        providerName.length >= 2 &&
+        includesName(normalizedExplicitGoal, providerName)
+      ) {
+        providerMatches.set(providerName, providerName)
+      }
     }
   }
 
@@ -517,10 +549,10 @@ export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief
       value: method.id,
       reason,
       sourceText: [
-        providerName !== undefined && normalizedIntent.includes(normalizeText(providerName))
+        providerName !== undefined && normalizedExplicitGoal.includes(normalizeText(providerName))
           ? providerName
           : '',
-        normalizedIntent.includes(normalizeText(methodName)) ? methodName : '',
+        normalizedExplicitGoal.includes(normalizeText(methodName)) ? methodName : '',
       ]
         .filter((part) => part.length > 0)
         .join(' / ') || goal,
@@ -531,14 +563,37 @@ export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief
     })
   }
 
-  if (providerMatches.size > 0) {
+  if (explicitApiIntent) {
+    // Exact method title/name mentions in a positive user request are the
+    // strongest signal. Never infer a method from keyword overlap alone.
+    const exactMatchedMethodIds = new Set<string>()
+    for (const method of webApis) {
+      const names = [method.title, method.name].filter(
+        (value): value is string => value !== undefined && value.trim().length > 0,
+      )
+      if (
+        names.some((name) => includesName(normalizedExplicitGoal, name))
+      ) {
+        addWebApiConstraint(
+          method,
+          `用户明确提到 WebAPI 方法「${method.title ?? method.name}」`,
+        )
+        exactMatchedMethodIds.add(method.id)
+      }
+    }
+
     for (const providerName of providerMatches.values()) {
       const providerMethods = webApis.filter(
         (method) => method.providerName?.trim() === providerName,
       )
       if (providerMethods.length === 0) continue
+      // An explicit method mention under this provider already resolved it;
+      // do not add a sibling method as well.
+      if (providerMethods.some((method) => exactMatchedMethodIds.has(method.id))) {
+        continue
+      }
       const normalizedWithoutProvider = normalizeText(
-        intentText.replaceAll(providerName, ' '),
+        explicitGoalText.replaceAll(providerName, ' '),
       )
       const best = [...providerMethods].sort((left, right) => {
         const scoreDifference =
@@ -547,30 +602,28 @@ export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief
         if (scoreDifference !== 0) return scoreDifference
         return (left.title ?? left.name).localeCompare(right.title ?? right.name)
       })[0]
-      if (best !== undefined) {
+      if (
+        best !== undefined &&
+        (methodRelevance(best, normalizedWithoutProvider) > 0 ||
+          providerMethods.length === 1)
+      ) {
         addWebApiConstraint(
           best,
           `用户明确提到「${providerName}」，强制使用匹配度最高的 WebAPI 方法「${best.title ?? best.name}」`,
         )
       }
     }
-  } else if (explicitApiIntent && webApis.length > 0) {
-    const ranked = [...webApis]
-      .map((method) => ({ method, score: methodRelevance(method, normalizedIntent) }))
-      .sort((left, right) => {
-        if (right.score !== left.score) return right.score - left.score
-        return (left.method.title ?? left.method.name).localeCompare(
-          right.method.title ?? right.method.name,
-        )
-      })
-    const best = ranked[0]
+
+    // Generic "use the API" request without a provider/method mention can only
+    // be resolved safely when there is exactly one configured method.
     if (
-      best !== undefined &&
-      (best.score > 0 || webApis.length === 1)
+      !constraints.some((constraint) => constraint.kind === 'mustUseWebApi') &&
+      webApis.length === 1
     ) {
+      const only = webApis[0]!
       addWebApiConstraint(
-        best.method,
-        `用户明确要求调用接口，强制使用匹配度最高的 WebAPI 方法「${best.method.title ?? best.method.name}」`,
+        only,
+        `用户明确要求调用接口，当前仅有一个可用的 WebAPI 方法「${only.title ?? only.name}」`,
       )
     }
   }
@@ -812,8 +865,8 @@ export function buildBlueprintPrompt(
     '## Configured WebAPI methods',
     webApis.length === 0
       ? '(none)'
-      : webApis
-          .map(
+      : [
+          ...webApis.map(
             (method) =>
               `- id=${method.id} provider=${method.providerName ?? ''} name=${method.name}` +
               (method.title !== undefined ? ` title=${method.title}` : '') +
@@ -821,8 +874,10 @@ export function buildBlueprintPrompt(
               (method.inputParams !== undefined && method.inputParams.length > 0
                 ? ` — inputs: ${method.inputParams.join(', ')}`
                 : ''),
-          )
-          .join('\n'),
+          ),
+          '',
+          'These configured WebAPI methods are OPTIONAL resources, not required steps. Include an api_call or submit_external stage ONLY when PlanningBrief.userConstraints has mustUseWebApi for that exact method or the user explicitly requested calling it. Never add an API stage merely because a provider/method name shares keywords with the goal, task description, page, or analysis. For a website collection flow, never add an unrelated reference/list API call.',
+        ].join('\n'),
     '',
     '## Configured MCP tools',
     mcpTools.length === 0
@@ -916,7 +971,7 @@ export function buildBlueprintPrompt(
     '- For existing workflows or focused/location-only changes, preserve the existing structure and scope; do not force the standard template.',
     '- Data tables: reuse existing task tables when name/role matches and set existingTableId. For new tables set name, role, primaryKey, and typed fields. The runtime will auto-create missing tables and add missing fields.',
     '- Tables and stages must use stable names/ids. Bind table stages with bindings.tableName or bindings.tableId.',
-    '- Explicit WebAPI requirements: when PlanningBrief.userConstraints has mustUseWebApi, include an api_call or submit_external stage with bindings.webApiMethodId equal to that exact method id. Never replace it with http_request or browser_request.',
+    '- Explicit WebAPI requirements: when PlanningBrief.userConstraints has mustUseWebApi, include an api_call or submit_external stage with bindings.webApiMethodId equal to that exact method id. Never replace it with http_request or browser_request. Do not add extra WebAPI stages otherwise; configured WebAPI methods are optional and must not be treated as required data sources for ordinary website collection.',
     '- Website collection and browser-session APIs use Playwright. A browser_request stage (Playwright HTTP request) MUST be preceded in the same workflow by a browser_open or browser_collect stage so Playwright opens the page/session first.',
     '- Capability groups: choose only groups needed by each stage from the directory. Use data groups for ordinary shaping instead of script. Use script only for complex logic not expressible by data nodes.',
     '- Do not create custom component stages.',

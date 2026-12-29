@@ -53,9 +53,13 @@ the transactional editing tools as the only write path.
   Do not use `script.run` or `eval` to fetch or assemble page HTML.
 - Task memory entries injected into the prompt are user-confirmed rules; follow
   them unless the current user request explicitly overrides them.
-- Check configured WebAPI methods and use `api.method` when one matches. When
-  the user explicitly names a configured service/API, that binding is mandatory;
-  never substitute another network node for it.
+- Configured WebAPI methods are optional resources, not default steps. Use
+  `api.method` only when the user explicitly asks to call a configured WebAPI
+  service/interface (or an explicit WebAPI requirement names that method); never
+  infer a mandatory call from keyword overlap with a configured method name or
+  from task/page/analysis text. When the user explicitly names a configured
+  service/API, that binding is mandatory; never substitute another network node
+  for it.
 - Use `data.*` nodes for ordinary object/JSON/type/fallback/math/table shaping
   before falling back to `script.run`.
 - Use `script.run` as the fallback only when existing preset nodes cannot

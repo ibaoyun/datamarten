@@ -59,10 +59,13 @@ whenToUse: Use when the user asks to create, change, explain, or repair a DataMa
 - **Playwright nodes** (`browser.playwright.*`) are the default for website
   collection and browser-session/API calls; plain `http.request` is only for
   confirmed simple stateless APIs. A `browser.playwright.request` node must be
-  preceded by `browser.playwright.open` in the same workflow. **`api.method`**
-  must be used when a configured WebAPI method matches the service or the user
-  explicitly names a configured API/knowledge base; never substitute a generic
-  HTTP/browser request for that explicit requirement. Playwright selector
+  preceded by `browser.playwright.open` in the same workflow. Configured WebAPI
+  methods are optional resources, not default steps: use **`api.method`** only
+  when the user explicitly asks to call a configured WebAPI service/interface
+  (or an explicit requirement names that method); never infer a call from
+  keyword overlap with a configured method name. When the user explicitly names
+  a configured API/service, never substitute a generic HTTP/browser request for
+  that requirement. Playwright selector
   inputs (`selector`, drag `source`/`target`, snapshot/screenshot `target`) are
   selector arrays ordered from preferred to fallback; the runtime takes the
   first selector that exists in the page and ignores later ones. Do not join
