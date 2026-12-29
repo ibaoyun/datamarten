@@ -1306,7 +1306,7 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '先判断用户意图，严格区分“数据管理”和“流程修改”。\n' +
       '自定义组件严格限制：除非用户在当前对话中明确要求新建或修改自定义组件，否则禁止调用 dm_chat_create_component 或 dm_chat_update_component，不得为了完成普通流程自行创建组件。已存在的 component.<id> 节点只有在确实匹配需求时才可使用；不要新建组件来替代脚本兜底。\n' +
       '现有预设节点无法满足需求时，兜底方案是 script.run 脚本执行节点：把 JavaScript 脚本直接写在 script.run 节点的 script 参数中并执行；只有用户明确要求可复用组件时才创建自定义组件。\n' +
-      '资源管理工具按需加载：使用数据表、WebAPI、MCP 工具前，先调用 dm_chat_load_resource_tools 加载对应 groups（tables/webapi/mcp）；只有用户明确要求管理自定义组件时才加载 components 组。只加载本次需要的组，避免无关工具占用上下文。\n' +
+      '资源与页面分析工具按需加载：使用页面快照分析工具前先加载 page 组；使用数据表、WebAPI、MCP 工具前，先调用 dm_chat_load_resource_tools 加载对应 groups（page/tables/webapi/mcp）；只有用户明确要求管理自定义组件时才加载 components 组。只加载本次需要的组，避免无关工具占用上下文。\n' +
       '任务级记忆：当前任务的长期规则会自动注入本轮上下文。用户提出长期有效的纠正、强调、约定、偏好或禁止项时，调用 dm_chat_remember 记录（长期要求 source=user-explicit，纠正 source=user-correction）；默认 scope=task（当前任务），只对当前流程生效时 scope=workflow；只有用户明确要求“全局记忆/所有任务”时才用 scope=global（所有任务生效）。如果是在替代旧规则，先调用 dm_chat_list_memories 找到旧记忆并通过 supersedes 替代。不要记录临时步骤、一次性指令、临时 ID/密钥或你自己的猜测；查看记忆用 dm_chat_list_memories，修改用 dm_chat_update_memory，删除用 dm_chat_forget_memory。任务记忆会自动用于蓝图和节点规划，无需在 goal 中重复实现细节；如果本轮任务记忆已包含相同规则，不要重复记录。\n' +
       '默认以“流程编辑器”方式工作：流程像文件，节点像函数调用。局部修改（改参数、改连线、增删单个节点、更新标题/配置）优先使用 dm_chat_patch_workflow 发精确补丁，不要重新生成整个计划；只有新建较大流程、跨多节点重构或无法用补丁清晰表达时才使用 dm_chat_plan。\n' +
       '默认处于 auto 模式：流程修改计划或补丁会立即自动应用，不要向用户提出确认计划的问题，也不要等待用户确认；' +
@@ -1338,7 +1338,7 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '已有流程上新增子流程时仍可用 dm_chat_create_workflow 创建缺失流程，并为每个流程填写一句职责描述；主流程通过 workflow.run 调用子流程，数据通过表或明确参数交接。' +
       '单级或一次性任务不要过度拆分；局部修改保持原有流程结构。' +
       '用户要求复制现有流程或基于现有流程做变体时，调用 dm_chat_duplicate_workflow，不要重新逐节点搭建。\n' +
-      '节点输出引用格式为 $节点ID/字段路径，不带 output 前缀，例如 $node-read-prelist/row；' +
+      '节点输出引用格式为 $节点ID/字段路径，不带 output 前缀，例如 $node-read/row；' +
       '任务输入参数引用格式为 $__vars/参数名。' +
       '用户消息中的 [显示名称]($节点ID) 是显式引用的当前流程节点，$节点ID 为引用路径根，对应 nodeId 为去掉 $ 前缀的节点 ID；' +
       '定位或修改该节点时直接使用对应 nodeId，不要猜测节点 ID。' +

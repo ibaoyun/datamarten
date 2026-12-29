@@ -26,6 +26,7 @@ export default defineConfig({
       '@datamarten/planner',
       '@datamarten/service',
       '@datamarten/storage',
+      'exceljs',
       '@modelcontextprotocol/client',
       /^@modelcontextprotocol\//,
     ],
