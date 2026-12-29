@@ -468,7 +468,7 @@ describe('AuthoringService', () => {
     const tables = new MemoryTableProvider()
     const listPlan: WorkflowPlan = {
       goal: '采集列表',
-      summary: '打开列表页。',
+      summary: '打开列表页、写入并清空过渡表。',
       steps: [
         {
           id: 'list-open',
@@ -477,11 +477,25 @@ describe('AuthoringService', () => {
           reason: '打开列表页面。',
           input: { url: 'https://example.com/notices' },
         },
+        {
+          id: 'list-write-transition',
+          title: '写入过渡表',
+          typeKey: 'data.table_write',
+          reason: '写入当前批次。',
+          input: { table: '过渡表', rows: [{ 公告ID: 'A-1' }] },
+        },
+        {
+          id: 'list-clear-transition',
+          title: '清空过渡表',
+          typeKey: 'data.table_clear',
+          reason: '本批完成后清空。',
+          input: { table: '过渡表' },
+        },
       ],
     }
     const detailPlan: WorkflowPlan = {
       goal: '采集详情',
-      summary: '打开详情并提交知识库。',
+      summary: '遍历过渡表、采集详情并提交知识库。',
       steps: [
         {
           id: 'detail-open',
@@ -489,6 +503,51 @@ describe('AuthoringService', () => {
           typeKey: 'browser.playwright.open',
           reason: '打开详情页面。',
           input: { url: 'https://example.com/notices/1' },
+        },
+        {
+          id: 'detail-reset',
+          title: '重置游标',
+          typeKey: 'data.table_cursor_reset',
+          reason: '遍历前重置游标。',
+          input: { table: '过渡表' },
+        },
+        {
+          id: 'detail-read',
+          title: '读取一条过渡记录',
+          typeKey: 'data.table_read',
+          reason: '逐条处理。',
+          input: { table: '过渡表', moveCursor: true },
+        },
+        {
+          id: 'detail-query-collected',
+          title: '查询已采集表',
+          typeKey: 'data.table_query',
+          reason: '判断是否已采集。',
+          input: { table: '已采集表', conditions: [] },
+        },
+        {
+          id: 'detail-write-result',
+          title: '写入结果表',
+          typeKey: 'data.table_write',
+          reason: '写入完整目标记录。',
+          input: {
+            table: '招标公告结果',
+            rows: [{ 公告ID: 'A-1', 公告标题: '公告一' }],
+            keyFields: ['公告ID'],
+            autoAddFields: false,
+          },
+        },
+        {
+          id: 'detail-mark-collected',
+          title: '登记已采集',
+          typeKey: 'data.table_write',
+          reason: '写入已采集表。',
+          input: {
+            table: '已采集表',
+            rows: [{ 公告ID: 'A-1' }],
+            keyFields: ['公告ID'],
+            autoAddFields: false,
+          },
         },
         {
           id: 'detail-submit',
@@ -502,8 +561,15 @@ describe('AuthoringService', () => {
     }
     const mainPlan: WorkflowPlan = {
       goal: '编排采集',
-      summary: '主流程初始化。',
+      summary: '主流程清空结果表并初始化。',
       steps: [
+        {
+          id: 'main-clear-result',
+          title: '清空结果表',
+          typeKey: 'data.table_clear',
+          reason: '新一轮采集清空结果表。',
+          input: { table: '招标公告结果' },
+        },
         {
           id: 'main-init',
           title: '初始化',

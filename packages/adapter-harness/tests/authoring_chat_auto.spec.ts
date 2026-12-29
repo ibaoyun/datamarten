@@ -189,6 +189,7 @@ async function setup(
     root?: string
     browserSessionManager?: unknown
     pwProfilesDir?: string
+    webApiService?: unknown
   } = {},
 ) {
   const root =
@@ -253,6 +254,9 @@ async function setup(
       : {}),
     ...(options.pwProfilesDir !== undefined
       ? { pwProfilesDir: options.pwProfilesDir }
+      : {}),
+    ...(options.webApiService !== undefined
+      ? { webApiService: options.webApiService as never }
       : {}),
   })
   cleanups.push(() => chat.dispose())
@@ -473,7 +477,7 @@ describe('Harness authoring chat auto apply', () => {
     const result = events.find(
       (event) => event.type === 'tool_result' && event['callId'] === 'call-scout',
     )
-    expect(result?.['isError']).toBe(false)
+    console.log('WEBAPI_RESULT', result?.text); expect(result?.['isError']).toBe(false)
     const parsed = JSON.parse(String(result?.['text'])) as {
       ok: boolean
       summary: string
@@ -503,7 +507,7 @@ describe('Harness authoring chat auto apply', () => {
     const result = events.find(
       (event) => event.type === 'tool_result' && event['callId'] === 'call-verify',
     )
-    expect(result?.['isError']).toBe(false)
+    console.log('WEBAPI_RESULT', result?.text); expect(result?.['isError']).toBe(false)
     const parsed = JSON.parse(String(result?.['text'])) as {
       ok: boolean
       summary: string
@@ -832,7 +836,7 @@ describe('Harness authoring chat auto apply', () => {
       (event) =>
         event.type === 'tool_result' && event['callId'] === 'call-inspect',
     )
-    expect(result?.['isError']).toBe(false)
+    console.log('WEBAPI_RESULT', result?.text); expect(result?.['isError']).toBe(false)
     expect(manager.acquireCalls).toHaveLength(1)
     expect(manager.acquireCalls[0]).toEqual({
       key: task.id,
@@ -884,7 +888,7 @@ describe('Harness authoring chat auto apply', () => {
       (event) =>
         event.type === 'tool_result' && event['callId'] === 'call-inspect',
     )
-    expect(result?.['isError']).toBe(false)
+    console.log('WEBAPI_RESULT', result?.text); expect(result?.['isError']).toBe(false)
     expect(manager.sessions.get(task.id)).toBe(existing)
     expect(manager.releaseCalls).toEqual([])
     expect(sessionPageUrl(existing)).toBe('https://example.com/current')
@@ -919,7 +923,7 @@ describe('Harness authoring chat auto apply', () => {
       (event) =>
         event.type === 'tool_result' && event['callId'] === 'call-inspect',
     )
-    expect(result?.['isError']).toBe(false)
+    console.log('WEBAPI_RESULT', result?.text); expect(result?.['isError']).toBe(false)
     expect(manager.acquireCalls[0]).toEqual({
       key: task.id,
       options: { headless: true },
@@ -941,7 +945,7 @@ describe('Harness authoring chat auto apply', () => {
     })
     const collectionPlanJson = JSON.stringify({
       goal: '采集公告',
-      summary: '打开页面。',
+      summary: '写出并遍历过渡表，采集结果并登记已采集。',
       steps: [
         {
           id: 'open',
@@ -949,6 +953,72 @@ describe('Harness authoring chat auto apply', () => {
           typeKey: 'browser.playwright.open',
           reason: '打开列表页。',
           input: { url: 'https://example.com/notices' },
+        },
+        {
+          id: 'write-transition',
+          title: '写入过渡表批次',
+          typeKey: 'data.table_write',
+          reason: '写入当前批次。',
+          input: { table: '过渡表', rows: [{ 公告ID: 'A-1' }] },
+        },
+        {
+          id: 'clear-transition',
+          title: '清空过渡表',
+          typeKey: 'data.table_clear',
+          reason: '本批采集后清空过渡表。',
+          input: { table: '过渡表' },
+        },
+        {
+          id: 'write-result',
+          title: '写入结果表',
+          typeKey: 'data.table_write',
+          reason: '写入完整目标记录。',
+          input: {
+            table: '公告结果',
+            rows: [{ 公告ID: 'A-1', 公告标题: '公告一' }],
+            keyFields: ['公告ID'],
+            autoAddFields: false,
+          },
+        },
+        {
+          id: 'write-collected',
+          title: '登记已采集',
+          typeKey: 'data.table_write',
+          reason: '登记唯一标识。',
+          input: {
+            table: '已采集表',
+            rows: [{ 公告ID: 'A-1' }],
+            keyFields: ['公告ID'],
+            autoAddFields: false,
+          },
+        },
+        {
+          id: 'reset-cursor',
+          title: '重置过渡表游标',
+          typeKey: 'data.table_cursor_reset',
+          reason: '遍历过渡表。',
+          input: { table: '过渡表' },
+        },
+        {
+          id: 'read-transition',
+          title: '读取一条过渡记录',
+          typeKey: 'data.table_read',
+          reason: '逐条处理。',
+          input: { table: '过渡表', moveCursor: true },
+        },
+        {
+          id: 'query-collected',
+          title: '查询已采集表',
+          typeKey: 'data.table_query',
+          reason: '判断是否已采集。',
+          input: { table: '已采集表', conditions: [] },
+        },
+        {
+          id: 'clear-result',
+          title: '清空结果表',
+          typeKey: 'data.table_clear',
+          reason: '新采集运行清空结果表。',
+          input: { table: '公告结果' },
         },
       ],
     })
@@ -1106,7 +1176,7 @@ describe('Harness authoring chat auto apply', () => {
       (event) =>
         event.type === 'tool_result' && event['callId'] === 'call-probe',
     )
-    expect(result?.['isError']).toBe(false)
+    console.log('WEBAPI_RESULT', result?.text); expect(result?.['isError']).toBe(false)
     const parsed = JSON.parse(String(result?.['text'])) as {
       ok: boolean
       needsResultSchemaConfirmation: boolean
@@ -1165,6 +1235,106 @@ describe('Harness authoring chat auto apply', () => {
     expect(adapter.requests).toHaveLength(2)
     const statuses = events.filter((event) => event.type === 'status')
     expect(statuses.at(-1)?.['state']).toBe('idle')
+  })
+
+  it('adds confirmed missing fields while adopting an existing result table', async () => {
+    const replies: (string | StreamChunk[])[] = []
+    const { ctx, chat, task } = await setup(replies)
+    const table = await ctx.datamarten.workflowService.createTaskTable(
+      task.id,
+      '公告结果',
+      [
+        { name: '公告ID', valueType: 'string', isPrimaryKey: true },
+        { name: '旧字段', valueType: 'string' },
+      ],
+    )
+    replies.push(
+      toolCall('call-schema', 'dm_chat_set_result_table_schema', {
+        tableId: table.id,
+        uniqueKey: ['公告ID'],
+        fields: [
+          { name: '公告ID', valueType: 'string' },
+          { name: '旧字段', valueType: 'string' },
+          { name: '公告标题', valueType: 'string' },
+          { name: '发布时间', valueType: 'datetime' },
+        ],
+      }),
+      '已确认。',
+    )
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '按已有结果表补充字段')
+    const events = await waitIdle(chat, info.sessionId)
+    const result = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-schema',
+    )
+    console.log('WEBAPI_RESULT', result?.text); expect(result?.['isError']).toBe(false)
+    const parsed = JSON.parse(String(result?.['text'])) as {
+      source: string
+      addedFields?: string[]
+      resultSchema: {
+        tableId?: string
+        tableName: string
+        uniqueKey: string[]
+        fields: Array<{ name: string; valueType: string }>
+      }
+    }
+    expect(parsed.source).toBe('existing-table')
+    expect(parsed.addedFields).toEqual(['公告标题', '发布时间'])
+    expect(parsed.resultSchema).toMatchObject({
+      tableId: table.id,
+      tableName: '公告结果',
+      uniqueKey: ['公告ID'],
+    })
+    expect(parsed.resultSchema.fields.map((field) => field.name)).toEqual([
+      '公告ID',
+      '旧字段',
+      '公告标题',
+      '发布时间',
+    ])
+  })
+
+  it('redacts sensitive WebAPI provider headers in tool output', async () => {
+    const { chat, task } = await setup(
+      [
+        toolCall('call-load-webapi', 'dm_chat_load_resource_tools', {
+          groups: ['webapi'],
+        }),
+        toolCall('call-list-webapi', 'dm_chat_list_webapis', {}),
+        '已查看。',
+      ],
+      {
+        webApiService: {
+          list: async () => ({
+            providers: [
+              {
+                id: 'provider-1',
+                name: '测试服务',
+                baseUrl: 'https://example.com',
+                headers: {
+                  'X-API-Key': 'sk-secret-value',
+                  Accept: 'application/json',
+                },
+              },
+            ],
+            methods: [],
+          }),
+        },
+      },
+    )
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '查看已配置的 WebAPI')
+    const events = await waitIdle(chat, info.sessionId)
+    const result = events.find(
+      (event) =>
+        event.type === 'tool_result' &&
+        event['callId'] === 'call-list-webapi',
+    )
+    expect(result?.['isError']).toBe(false)
+    const text = String(result?.['text'])
+    expect(text).toContain('X-API-Key')
+    expect(text).toContain('[REDACTED]')
+    expect(text).not.toContain('sk-secret-value')
   })
 
   it('extracts schema hints from an xlsx attachment', async () => {
@@ -1329,6 +1499,23 @@ describe('Harness authoring chat auto apply', () => {
     expect(next.parentSnapshotId).toBe(snapshotId)
     expect(next.purpose).toBe('confirm landing page')
     expect(next.overview.finalUrl).toBe('https://example.com/notice/1')
+    const snapshotDir = join(root, 'tasks', 'page-snapshots')
+    const parentSnapshot = JSON.parse(
+      await readFile(join(snapshotDir, `${snapshotId}.json`), 'utf8'),
+    ) as { snapshotId: string; taskId?: string; depth?: number }
+    expect(parentSnapshot).toMatchObject({
+      snapshotId,
+      taskId: task.id,
+      depth: 0,
+    })
+    const nextSnapshot = JSON.parse(
+      await readFile(join(snapshotDir, `${next.snapshotId}.json`), 'utf8'),
+    ) as { snapshotId: string; depth?: number; parentSnapshotId?: string }
+    expect(nextSnapshot).toMatchObject({
+      snapshotId: next.snapshotId,
+      parentSnapshotId: snapshotId,
+      depth: 1,
+    })
   })
 
 })

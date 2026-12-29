@@ -254,6 +254,9 @@ export async function planWorkflowWithRepair(
         brief,
         blueprint,
         workflow: options.domainWorkflow,
+        ...(options.blueprintWorkflowRole !== undefined
+          ? { workflowRole: options.blueprintWorkflowRole }
+          : {}),
       })
       if (requirementIssues.length > 0) {
         throw new PlanValidationError(requirementIssues)

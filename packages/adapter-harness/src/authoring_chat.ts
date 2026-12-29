@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type {
@@ -350,6 +350,7 @@ interface PersistedSession {
 type ChatEventInput = { type: string } & Record<string, unknown>
 
 const MAX_EVENTS = 500
+const MAX_PROBE_DEPTH = 5
 const DEFAULT_TURN_TIMEOUT_MS = 20 * 60_000
 const SCOUT_TIMEOUT_MS = 10 * 60_000
 const DESTRUCTIVE_CHAT_TOOLS = new Set([
@@ -1638,7 +1639,13 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
     }
   }
 
-  private rememberPageSnapshot(snapshot: PageSnapshot): void {
+  private get pageSnapshotsDir(): string | undefined {
+    return this.options.dataDir === undefined
+      ? undefined
+      : join(this.options.dataDir, 'page-snapshots')
+  }
+
+  private cachePageSnapshot(snapshot: PageSnapshot): void {
     this.pageSnapshots.set(snapshot.snapshotId, snapshot)
     const maxSnapshots = 24
     while (this.pageSnapshots.size > maxSnapshots) {
@@ -1648,13 +1655,82 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
     }
   }
 
-  private requirePageSnapshot(
+  private async rememberPageSnapshot(snapshot: PageSnapshot): Promise<void> {
+    this.cachePageSnapshot(snapshot)
+    const dir = this.pageSnapshotsDir
+    if (dir === undefined) return
+    if (!/^[A-Za-z0-9_-]+$/u.test(snapshot.snapshotId)) return
+    try {
+      await mkdir(dir, { recursive: true })
+      await writeFile(
+        join(dir, `${snapshot.snapshotId}.json`),
+        JSON.stringify(snapshot),
+        'utf8',
+      )
+      const entries = (await readdir(dir)).filter((name) =>
+        name.endsWith('.json'),
+      )
+      if (entries.length > 50) {
+        const withTimes = await Promise.all(
+          entries.map(async (name) => ({
+            name,
+            mtime: (await stat(join(dir, name))).mtimeMs,
+          })),
+        )
+        withTimes.sort((left, right) => right.mtime - left.mtime)
+        for (const entry of withTimes.slice(50)) {
+          await rm(join(dir, entry.name), { force: true })
+        }
+      }
+    } catch {
+      // Snapshot persistence is best effort; analysis still works in memory.
+    }
+  }
+
+  private async requirePageSnapshot(
     taskId: string,
     rawSnapshotId: string,
-  ): PageSnapshot {
+  ): Promise<PageSnapshot> {
     const snapshotId = rawSnapshotId.trim()
-    const snapshot =
+    let snapshot =
       snapshotId.length > 0 ? this.pageSnapshots.get(snapshotId) : undefined
+    if (
+      snapshot === undefined &&
+      snapshotId.length > 0 &&
+      /^[A-Za-z0-9_-]+$/u.test(snapshotId)
+    ) {
+      const dir = this.pageSnapshotsDir
+      if (dir !== undefined) {
+        try {
+          const parsed = JSON.parse(
+            await readFile(join(dir, `${snapshotId}.json`), 'utf8'),
+          ) as PageSnapshot
+          if (
+            parsed !== null &&
+            typeof parsed === 'object' &&
+            parsed.snapshotId === snapshotId &&
+            (parsed.taskId === undefined || parsed.taskId === taskId) &&
+            typeof parsed.html === 'string' &&
+            Array.isArray(parsed.links)
+          ) {
+            const normalized: PageSnapshot = {
+              ...parsed,
+              visibleText:
+                typeof parsed.visibleText === 'string'
+                  ? parsed.visibleText
+                  : '',
+              blocks: Array.isArray(parsed.blocks) ? parsed.blocks : [],
+              controls: Array.isArray(parsed.controls) ? parsed.controls : [],
+              network: Array.isArray(parsed.network) ? parsed.network : [],
+            }
+            snapshot = normalized
+            this.cachePageSnapshot(normalized)
+          }
+        } catch {
+          snapshot = undefined
+        }
+      }
+    }
     if (
       snapshot === undefined ||
       (snapshot.taskId !== undefined && snapshot.taskId !== taskId)
@@ -3733,7 +3809,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
           ],
         },
         async execute(args: any) {
-          const snapshot = chat.requirePageSnapshot(
+          const snapshot = await chat.requirePageSnapshot(
             taskId,
             String(args?.snapshotId ?? ''),
           )
@@ -3780,7 +3856,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
             ...(signal !== undefined ? { signal } : {}),
           },
         )
-        chat.rememberPageSnapshot(snapshot)
+        await chat.rememberPageSnapshot(snapshot)
         const overview = pageOverview(snapshot)
         const loginHint =
           snapshot.loginRequired === true
@@ -3833,12 +3909,19 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       async execute(args, exec) {
         const signal = (exec as { signal?: AbortSignal }).signal
         throwIfAborted(signal)
-        const parent = chat.requirePageSnapshot(taskId, args.snapshotId)
+        const parent = await chat.requirePageSnapshot(taskId, args.snapshotId)
         const link = pageText(args.link)
         const selector = pageText(args.selector)
         if (link === undefined && selector === undefined) {
           throw new Error('probe_next_page 需要提供 link 或 selector')
         }
+        const parentDepth = parent.depth ?? 0
+        if (parentDepth >= MAX_PROBE_DEPTH) {
+          throw new Error(
+            `下一跳探测已达到最大深度 ${MAX_PROBE_DEPTH} 层，已停止继续展开；请确认当前页面性质或让用户提供目标入口地址`,
+          )
+        }
+        const nextDepth = parentDepth + 1
         const { page, context, settings } = await chat.acquireTaskProbePage(taskId)
         const waitMs = pageNumber(args.waitMs) ?? 1500
         const purpose = pageText(args.purpose) ?? 'next-hop verification'
@@ -3854,6 +3937,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
               waitMs,
               purpose,
               parentSnapshotId: parent.snapshotId,
+              depth: nextDepth,
               ...(signal !== undefined ? { signal } : {}),
             },
           )
@@ -3910,10 +3994,11 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
             waitMs,
             purpose,
             parentSnapshotId: parent.snapshotId,
+            depth: nextDepth,
             ...(signal !== undefined ? { signal } : {}),
           })
         }
-        chat.rememberPageSnapshot(nextSnapshot)
+        await chat.rememberPageSnapshot(nextSnapshot)
         const overview = pageOverview(nextSnapshot)
         const loginHint =
           nextSnapshot.loginRequired === true
@@ -4069,7 +4154,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
         const snapshotId = pageText(args.snapshotId)
         const snapshot =
           snapshotId !== undefined
-            ? chat.requirePageSnapshot(taskId, snapshotId)
+            ? await chat.requirePageSnapshot(taskId, snapshotId)
             : undefined
         const entryUrl =
           pageText(args.entryUrl) ?? snapshot?.url ?? snapshot?.finalUrl
@@ -4756,7 +4841,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
               name: provider.name,
               baseUrl: provider.baseUrl,
               description: provider.description,
-              headers: provider.headers,
+              headers: sanitizeHeaders(provider.headers) ?? {},
             })),
             methods: document.methods.map((method) => ({
               id: method.id,
@@ -4809,13 +4894,17 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
                 }
               : {}),
           })
+          const safeProvider = {
+            ...provider,
+            headers: sanitizeHeaders(provider.headers) ?? {},
+          }
           emitEvent({
             type: 'direct_action',
             action: 'create_webapi_provider',
             summary: `已创建 WebAPI 服务 ${provider.name}`,
-            data: provider,
+            data: safeProvider,
           })
-          return json({ ok: true, provider })
+          return json({ ok: true, provider: safeProvider })
         },
       }),
       defineTool({
@@ -4868,13 +4957,17 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
                 }
               : {}),
           })
+          const safeUpdated = {
+            ...updated,
+            headers: sanitizeHeaders(updated.headers) ?? {},
+          }
           emitEvent({
             type: 'direct_action',
             action: 'update_webapi_provider',
             summary: `已更新 WebAPI 服务 ${updated.name}`,
-            data: updated,
+            data: safeUpdated,
           })
-          return json({ ok: true, provider: updated })
+          return json({ ok: true, provider: safeUpdated })
         },
       }),
       defineTool({
@@ -6214,12 +6307,12 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       defineTool({
         name: 'dm_chat_set_result_table_schema',
         description:
-          'Record the user-confirmed result table schema contract (fields, value types, uniqueKey) before planning a new collection flow. Use tableId to adopt an existing task table without overwriting its fields or records. For a new table, pass tableName, fields and uniqueKey. If the user has not confirmed the structure yet, echo the candidate fields/types/uniqueKey to the user in plain text and wait for confirmation first, unless the user explicitly authorized auto-decision. After recording, dm_chat_plan automatically uses this schema.',
+          'Record the user-confirmed result table schema contract (fields, value types, uniqueKey) before planning a new collection flow. Use tableId to adopt an existing task table without overwriting its fields or records; when the user confirms additional missing fields for an existing table, pass tableId together with the expanded fields array — existing fields are preserved and only new fields are appended. For a new table, pass tableName, fields and uniqueKey. If the user has not confirmed the structure yet, echo the candidate fields/types/uniqueKey to the user in plain text and wait for confirmation first, unless the user explicitly authorized auto-decision. After recording, dm_chat_plan automatically uses this schema.',
         parameters: {
           tableId: {
             type: 'string',
             description:
-              'Existing task table id or exact table name. When set, existing fields and value types are adopted as the contract.',
+              'Existing task table id or exact table name. When set, existing fields and value types are preserved as the contract; optional fields may add confirmed missing fields.',
           },
           tableName: {
             type: 'string',
@@ -6235,7 +6328,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
           fields: {
             type: 'array',
             description:
-              'Confirmed fields for a new table. Each item: { name, valueType, title?, description?, required? }. valueType must be string|integer|number|boolean|datetime|object|array.',
+              'Confirmed fields. For a new table, the full field definitions; for an existing table, the full or expanded confirmed list — existing fields are preserved and only missing fields are appended (existing field types cannot be changed here). Each item: { name, valueType, title?, description?, required? }. valueType must be string|integer|number|boolean|datetime|object|array.',
             items: {
               type: 'object',
               properties: {
@@ -6279,14 +6372,76 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
                   .map((item) => item.trim())
                   .filter((item) => item.length > 0)
               : undefined
+            const requestedFields = Array.isArray(args.fields)
+              ? (args.fields as unknown[])
+              : []
             let resultSchema: ResultTableSchema
+            let addedFields: string[] = []
             try {
-              resultSchema = resultTableSchemaFromTable(
-                table,
-                uniqueKey !== undefined && uniqueKey.length > 0
-                  ? uniqueKey
-                  : undefined,
-              )
+              if (requestedFields.length === 0) {
+                resultSchema = resultTableSchemaFromTable(
+                  table,
+                  uniqueKey !== undefined && uniqueKey.length > 0
+                    ? uniqueKey
+                    : undefined,
+                )
+              } else {
+                const existingFields = table.fields.map((field) => ({
+                  name: field.name,
+                  valueType: field.valueType,
+                  ...(field.description !== undefined
+                    ? { description: field.description }
+                    : {}),
+                  ...(field.isPrimaryKey === true ? { required: true } : {}),
+                }))
+                const existingByName = new Map(
+                  existingFields.map((field) => [field.name, field]),
+                )
+                const additions: Array<Record<string, unknown>> = []
+                for (const raw of requestedFields) {
+                  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+                    throw new Error('fields 中存在非法字段定义')
+                  }
+                  const record = raw as Record<string, unknown>
+                  const name =
+                    typeof record.name === 'string' ? record.name.trim() : ''
+                  if (name.length === 0) {
+                    throw new Error('fields 中存在缺少 name 的字段')
+                  }
+                  const existingField = existingByName.get(name)
+                  if (existingField !== undefined) {
+                    if (
+                      typeof record.valueType === 'string' &&
+                      record.valueType !== existingField.valueType
+                    ) {
+                      throw new Error(
+                        `已有字段 "${name}" 的类型为 ${existingField.valueType}，不能通过本工具修改已有字段类型；请在用户确认后使用数据表字段管理工具修改`,
+                      )
+                    }
+                    continue
+                  }
+                  additions.push({ ...record, name })
+                }
+                const primaryKeys = table.fields
+                  .filter((field) => field.isPrimaryKey === true)
+                  .map((field) => field.name)
+                const resolvedKeys =
+                  uniqueKey !== undefined && uniqueKey.length > 0
+                    ? uniqueKey
+                    : primaryKeys
+                if (resolvedKeys.length === 0) {
+                  throw new Error(
+                    '已有结果表没有主键，请通过 uniqueKey 指定唯一键（优先数据 ID，否则落地页地址）',
+                  )
+                }
+                resultSchema = normalizeResultTableSchema({
+                  tableId: table.id,
+                  tableName: table.name,
+                  uniqueKey: resolvedKeys,
+                  fields: [...existingFields, ...additions],
+                })
+                addedFields = additions.map((field) => String(field.name))
+              }
             } catch (error) {
               throw new Error(`结果表结构无效：${describeError(error)}`)
             }
@@ -6296,7 +6451,8 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
               ok: true,
               source: 'existing-table',
               resultSchema,
-              hint: '已确认采用任务已有结果表；规划时只会补齐确认后的缺失字段，不会删除已有字段或记录。',
+              ...(addedFields.length > 0 ? { addedFields } : {}),
+              hint: '已确认采用任务已有结果表；已有字段和记录会保留，确认的新增字段会在规划时补入该表，不会删除已有字段或记录。',
             })
           }
           const tableName =

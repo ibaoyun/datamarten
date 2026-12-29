@@ -52,6 +52,7 @@ export type BlueprintWorkflowRole = (typeof BLUEPRINT_WORKFLOW_ROLES)[number]
 
 export const BLUEPRINT_STAGE_KINDS = [
   'browser_open',
+  'navigation',
   'browser_collect',
   'browser_request',
   'api_call',
@@ -849,6 +850,11 @@ export function buildBlueprintPrompt(
           '  For direct landing collection design only two tables:',
           '  - result（结果表）: complete target record for the current collection run, matching the confirmed ResultTableSchema contract exactly. Cleared at the start of every new run while preserving schema.',
           '  - collected_marker（已采集表）: long-term existence marker across runs; normally only one identifier field equal to the result unique key (prefer a data ID, otherwise the landing URL). Presence of a row means collected; never use a status field value as the marker; never clear it with the result table.',
+          ...(entryProbe?.pageRole === 'navigation'
+            ? [
+                '  The entry page is a navigation page: landing_collect must first open entryUrl via Playwright and follow navigationCandidates (menu/category/region/filter links or stable selectors) through a navigation stage (kind "navigation") to reach the landing page; pure navigation pages store no business fields and create no tables. Do not extract business fields from the navigation page itself.',
+              ]
+            : []),
         ]
       : [
           '- For full collection goals (a target URL and/or 采集/抓取/爬取/翻页/网页/网站, with no existing workflow structure), use the fixed three-workflow framework:',
@@ -885,7 +891,7 @@ export function buildBlueprintPrompt(
             : []),
           ...(entryProbe.pageRole === 'navigation' && !landingOnly
             ? [
-                '  The entry page is a navigation page: pure navigation pages have no business tables; plan navigation/menu/region/filter steps using navigationCandidates before reaching the transition/list page.',
+                '  The entry page is a navigation page: pure navigation pages have no business tables; plan navigation/menu/region/filter steps using navigationCandidates (stage kind "navigation") before reaching the transition/list page.',
               ]
             : []),
           ...(entryProbe.pageRole === 'unknown'
@@ -1018,6 +1024,12 @@ export function parseWorkflowBlueprint(input: unknown): WorkflowBlueprint {
 
 const ESSENTIAL_STAGE_GROUPS: Record<BlueprintStageKind, string[]> = {
   browser_open: ['browser/session', 'browser/navigation'],
+  navigation: [
+    'browser/session',
+    'browser/navigation',
+    'browser/pointer',
+    'browser/inspect',
+  ],
   browser_collect: [
     'browser/session',
     'browser/navigation',
@@ -1267,7 +1279,10 @@ function ensureCollectionTables(
   }
 }
 
-function makeLandingOnlyStages(tables: BlueprintTable[]): BlueprintStage[] {
+function makeLandingOnlyStages(
+  tables: BlueprintTable[],
+  probe?: EntryProbeReport,
+): BlueprintStage[] {
   const result = tables.find((table) => table.role === 'result')
   const collected = tables.find((table) => table.role === 'collected_marker')
   const resultBindings =
@@ -1311,12 +1326,35 @@ function makeLandingOnlyStages(tables: BlueprintTable[]): BlueprintStage[] {
       id: 'landing-open-entry',
       workflowRole: 'landing_collect',
       kind: 'browser_open',
-      title: '用 Playwright 打开入口落地页',
-      inputs: ['入口落地页地址/落地页定位'],
+      title:
+        probe?.pageRole === 'navigation'
+          ? '用 Playwright 打开入口导航页'
+          : '用 Playwright 打开入口落地页',
+      inputs: ['入口地址/落地页地址'],
       outputs: [],
       capabilityGroups: ['browser/session', 'browser/navigation'],
       bindings: { mustUsePlaywright: true },
     },
+    ...(probe?.pageRole === 'navigation'
+      ? [
+          {
+            id: 'landing-navigate-entry',
+            workflowRole: 'landing_collect' as const,
+            kind: 'navigation' as const,
+            title:
+              '从入口导航页按 navigationCandidates 导航到目标落地页（纯导航页不建表）',
+            inputs: ['入口导航页', 'navigationCandidates'],
+            outputs: ['目标落地页'],
+            capabilityGroups: [
+              'browser/session',
+              'browser/navigation',
+              'browser/pointer',
+              'browser/inspect',
+            ],
+            bindings: { mustUsePlaywright: true },
+          },
+        ]
+      : []),
     {
       id: 'landing-collect-html',
       workflowRole: 'landing_collect',
@@ -1368,6 +1406,7 @@ function makeLandingOnlyStages(tables: BlueprintTable[]): BlueprintStage[] {
 
 function makeDefaultCollectionStages(
   tables: BlueprintTable[],
+  probe?: EntryProbeReport,
 ): BlueprintStage[] {
   const transition = tables.find((table) => table.role === 'transition')
   const result = tables.find((table) => table.role === 'result')
@@ -1409,6 +1448,26 @@ function makeDefaultCollectionStages(
       capabilityGroups: ['browser/session', 'browser/navigation'],
       bindings: { mustUsePlaywright: true },
     },
+    ...(probe?.pageRole === 'navigation'
+      ? [
+          {
+            id: 'transition-navigate-entry',
+            workflowRole: 'transition_collect' as const,
+            kind: 'navigation' as const,
+            title:
+              '从入口导航页按 navigationCandidates 导航到过渡页/列表页（纯导航页不建表）',
+            inputs: ['入口导航页', 'navigationCandidates'],
+            outputs: ['过渡页/列表页'],
+            capabilityGroups: [
+              'browser/session',
+              'browser/navigation',
+              'browser/pointer',
+              'browser/inspect',
+            ],
+            bindings: { mustUsePlaywright: true },
+          },
+        ]
+      : []),
     {
       id: 'transition-collect-batch',
       workflowRole: 'transition_collect',
@@ -1644,10 +1703,11 @@ function stageFingerprint(stage: BlueprintStage): string {
 function mergeCollectionStages(
   normalized: WorkflowBlueprint,
   landingOnly: boolean,
+  probe?: EntryProbeReport,
 ): void {
   const defaults = landingOnly
-    ? makeLandingOnlyStages(normalized.tables)
-    : makeDefaultCollectionStages(normalized.tables)
+    ? makeLandingOnlyStages(normalized.tables, probe)
+    : makeDefaultCollectionStages(normalized.tables, probe)
   const roles: Array<'main' | 'transition_collect' | 'landing_collect'> = landingOnly
     ? ['main', 'landing_collect']
     : ['main', 'transition_collect', 'landing_collect']
@@ -1911,7 +1971,11 @@ export function normalizeWorkflowBlueprint(
         ? { probe: context.brief.entryProbeReport }
         : {}),
     })
-    mergeCollectionStages(normalized, landingOnly)
+    mergeCollectionStages(
+      normalized,
+      landingOnly,
+      context.brief.entryProbeReport,
+    )
   }
 
   const categoryGroups = new Map<string, CapabilityGroupSummary>()
@@ -2362,6 +2426,7 @@ export interface PlanRequirementContext {
   brief: PlanningBrief
   blueprint?: WorkflowBlueprint
   workflow?: unknown
+  workflowRole?: BlueprintWorkflowRole
 }
 
 /** Check mandatory requirements and the Playwright-open precondition. */
@@ -2445,9 +2510,139 @@ export function validatePlanRequirements(
     }
   }
 
+  // Standard collection table lifecycle must be present in the generated
+  // plan, not only in blueprint prose.
+  if (
+    context.blueprint !== undefined &&
+    context.workflowRole !== undefined &&
+    context.brief.resultSchema !== undefined &&
+    context.brief.entryProbeReport !== undefined
+  ) {
+    issues.push(
+      ...validateCollectionLifecycle(
+        plan,
+        context.blueprint,
+        context.workflowRole,
+      ),
+    )
+  }
+
   // Playwright HTTP request precondition: an upstream Playwright open node
   // must exist in the same workflow (existing connected node or plan step).
   issues.push(...validatePlaywrightRequestPrecondition(plan, context.workflow))
+  return issues
+}
+
+function tableRefMatches(
+  step: WorkflowPlan['steps'][number],
+  table: BlueprintTable,
+): boolean {
+  const raw = step.input?.['table']
+  if (typeof raw !== 'string') return false
+  const value = raw.trim().toLowerCase()
+  if (value.length === 0) return false
+  return [table.name, table.existingTableId]
+    .filter((item): item is string => item !== undefined && item.trim().length > 0)
+    .some((item) => item.trim().toLowerCase() === value)
+}
+
+function hasTableStep(
+  steps: WorkflowPlan['steps'],
+  typeKey: string,
+  table: BlueprintTable,
+): boolean {
+  return steps.some(
+    (step) => step.typeKey === typeKey && tableRefMatches(step, table),
+  )
+}
+
+function validateCollectionLifecycle(
+  plan: WorkflowPlan,
+  blueprint: WorkflowBlueprint,
+  workflowRole: BlueprintWorkflowRole,
+): string[] {
+  const issues: string[] = []
+  const steps = plan.steps.filter(
+    (step) => (step.action ?? 'add') !== 'delete',
+  )
+  const transition = blueprint.tables.find(
+    (table) => table.role === 'transition',
+  )
+  const result = blueprint.tables.find((table) => table.role === 'result')
+  const collected = blueprint.tables.find(
+    (table) => table.role === 'collected_marker',
+  )
+  if (workflowRole === 'main' && result !== undefined) {
+    if (!hasTableStep(steps, 'data.table_clear', result)) {
+      issues.push(
+        `collection lifecycle: main workflow must clear the result table "${result.name}" with data.table_clear at the start of every run`,
+      )
+    }
+  }
+  if (
+    workflowRole === 'transition_collect' &&
+    transition !== undefined
+  ) {
+    const firstWriteIndex = steps.findIndex(
+      (step) =>
+        step.typeKey === 'data.table_write' &&
+        tableRefMatches(step, transition),
+    )
+    if (firstWriteIndex < 0) {
+      issues.push(
+        `collection lifecycle: transition_collect must write each batch to the transition table "${transition.name}" using data.table_write`,
+      )
+    } else {
+      const clearAfterWrite = steps.some(
+        (step, index) =>
+          index > firstWriteIndex &&
+          step.typeKey === 'data.table_clear' &&
+          tableRefMatches(step, transition),
+      )
+      if (!clearAfterWrite) {
+        issues.push(
+          `collection lifecycle: transition_collect must clear the transition table "${transition.name}" with data.table_clear after the batch landing collection returns`,
+        )
+      }
+    }
+  }
+  if (workflowRole === 'landing_collect') {
+    if (transition !== undefined) {
+      if (!hasTableStep(steps, 'data.table_cursor_reset', transition)) {
+        issues.push(
+          `collection lifecycle: landing_collect must reset the transition table cursor with data.table_cursor_reset (table "${transition.name}")`,
+        )
+      }
+      if (!hasTableStep(steps, 'data.table_read', transition)) {
+        issues.push(
+          `collection lifecycle: landing_collect must read one transition row at a time with data.table_read (table "${transition.name}")`,
+        )
+      }
+    }
+    if (collected !== undefined) {
+      if (
+        !steps.some(
+          (step) =>
+            step.typeKey === 'data.table_query' &&
+            tableRefMatches(step, collected),
+        )
+      ) {
+        issues.push(
+          `collection lifecycle: landing_collect must check collected_marker existence with data.table_query (table "${collected.name}")`,
+        )
+      }
+      if (!hasTableStep(steps, 'data.table_write', collected)) {
+        issues.push(
+          `collection lifecycle: landing_collect must mark collected records with data.table_write (table "${collected.name}")`,
+        )
+      }
+    }
+    if (result !== undefined && !hasTableStep(steps, 'data.table_write', result)) {
+      issues.push(
+        `collection lifecycle: landing_collect must write complete target records with data.table_write (table "${result.name}")`,
+      )
+    }
+  }
   return issues
 }
 

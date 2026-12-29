@@ -434,6 +434,11 @@ export function buildPlannerPrompt(
     ...(landingOnly
       ? [
           '- For this full collection, the Entry page probe report expects direct landing collection (no transition table/workflow): main starts a new run by clearing the result table (data.table_clear, preserving schema) then calls landing_collect via workflow.run; landing_collect checks collected_marker existence by the result unique key with data.table_query (limit 1) and skips when count>0; otherwise opens the entry landing page URL(s) from report entryUrl/landingLocator via Playwright, collects rendered HTML, analyzes HTML with llm.complete, writes the complete result record to the result table (data.table_write, keyFields=uniqueKey, autoAddFields=false), then writes the identifier into collected_marker (autoAddFields=false). Do NOT create or read a transition table and do NOT add data.table_cursor_reset/data.table_read loops. Main must not call transition_collect. When Current workflow role is set, apply this rule only to the current role.',
+          ...(entryProbe?.pageRole === 'navigation'
+            ? [
+                '- Entry page probe report says pageRole=navigation: the landing entry URL is a navigation page. First use Playwright to open entryUrl and follow navigationCandidates (stable menu/category/region/filter links or selectors) through navigation steps to reach the landing page; pure navigation pages store no data and create no tables. Do not extract business fields from the navigation page. After reaching the landing page, check collected_marker, collect landing HTML, analyze with llm.complete, write result table and collected_marker.',
+              ]
+            : []),
           '- Concrete direct landing collected check: data.table_query the collected_marker table with conditions [{ field: "<result uniqueKey field>", operator: "equals", value: "<entry identifier or $nodeId/field reference>" }] and limit 1; flow.if(left "$node-query-collected/count", operator "greaterThan", right 0) skips when already collected; otherwise open the entry landing URL, analyze HTML with llm.complete, write the complete result row, then write the identifier to collected_marker.',
         ]
       : [
@@ -923,6 +928,9 @@ export async function planWorkflow(
     brief: scopedBrief,
     blueprint,
     ...(options.workflow !== undefined ? { workflow: options.workflow } : {}),
+    ...(options.blueprintWorkflowRole !== undefined
+      ? { workflowRole: options.blueprintWorkflowRole }
+      : {}),
   })
   if (requirementIssues.length > 0) {
     throw new PlanValidationError(requirementIssues)

@@ -299,15 +299,12 @@ export function probeExpectsLandingOnly(
   report: EntryProbeReport | undefined,
 ): boolean {
   if (report === undefined) return false
-  if (report.pageRole === 'landing') return true
-  if (report.plannerHints.needTransitionTable === false) return true
-  if (
-    report.pageRole === 'navigation' &&
-    report.nextPageVerification?.pageRole === 'landing'
-  ) {
-    return true
-  }
-  return false
+  // Landing-page entries and reports that explicitly forbid a transition
+  // table use direct landing collection. Navigation pages may still use the
+  // landing-only table set, but their workflow adds navigation steps before
+  // collecting the landing page.
+  return report.pageRole === 'landing' ||
+    report.plannerHints.needTransitionTable === false
 }
 
 function inferFieldTypeFromValue(value: unknown): ResultTableFieldType {
