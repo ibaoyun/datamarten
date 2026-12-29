@@ -116,6 +116,47 @@ export interface PlanWorkflowOptions {
   signal?: AbortSignal
 }
 
+/** Compress a capability description while preserving input/output field names. */
+function compactCapabilityDescription(raw: string): string {
+  const lines = raw.split('\n')
+  const out: string[] = []
+  for (const line of lines) {
+    if (out.length === 0) {
+      out.push(line)
+      continue
+    }
+    if (
+      line.startsWith('Group:') ||
+      line.startsWith('When not to use:') ||
+      line.startsWith('Properties:') ||
+      line.startsWith('Side effects:') ||
+      line.startsWith('Tags:') ||
+      line.startsWith('Example:')
+    ) {
+      continue
+    }
+    if (line.startsWith('When to use:')) {
+      out.push(line.slice(0, 160))
+      continue
+    }
+    if (line.startsWith('Input:') || line.startsWith('Output:')) {
+      const stripped = line
+        .replace(/\s*\[[^\]]*\]/gu, '')
+        .replace(/\s+/gu, ' ')
+        .trim()
+      const limit = line.startsWith('Input:') ? 620 : 260
+      out.push(
+        stripped.length > limit ? `${stripped.slice(0, limit)}…` : stripped,
+      )
+      continue
+    }
+    if (out.length === 1) {
+      out.push(line.slice(0, 180))
+    }
+  }
+  return out.join('\n')
+}
+
 export interface PlannerResult {
   plan: WorkflowPlan
   candidates: CapabilitySummary[]
@@ -181,12 +222,11 @@ export function buildPlannerPrompt(
   })
 
   const capabilityText = candidates
-    .map((candidate) => {
-      const description = options.catalog.describe(candidate.typeKey)
-      return description.length > 900
-        ? `${description.slice(0, 900)}…`
-        : description
-    })
+    .map((candidate) =>
+      compactCapabilityDescription(
+        options.catalog.describe(candidate.typeKey),
+      ),
+    )
     .join('\n\n')
 
   const workflowText =
@@ -545,10 +585,11 @@ export function buildPlannerPrompt(
     '- When the goal removes an existing node, use action "delete" with that',
     '  existing nodeId and its current typeKey. input may be omitted.',
     '- Only use update/delete when the node id appears in Existing node ids.',
-    '- For update, use nodeName to rename, nodeDescription to set/clear',
-    '  description, properties for static property values, and errorAction/',
-    '  resumeAction for failure policy. Input fields go in input.',
-    '- Do not set metadata fields on add/delete steps.',
+    '- For add/update, use nodeName for the display name, nodeDescription to',
+    '  set/clear description, properties for static property values, and',
+    '  errorAction/resumeAction for failure policy. Input fields go in input.',
+    '  Add steps may include these node metadata fields; add steps must not set',
+    '  nodeId. Delete steps do not use metadata fields.',
     '- Use the top-level connections array for direct connection changes.',
     '  connect uses sourceNodeId/targetNodeId (existing node ids or step ids).',
     '  disconnect uses connectionId, or sourceNodeId + targetNodeId.',
@@ -995,21 +1036,8 @@ export function validatePlan(
       if (step.repeat !== undefined) {
         issues.push(`step "${step.id}" ${action} cannot use repeat`)
       }
-    } else {
-      if (step.nodeId !== undefined) {
-        issues.push(`step "${step.id}" add must not set nodeId`)
-      }
-      if (
-        step.nodeName !== undefined ||
-        step.nodeDescription !== undefined ||
-        step.properties !== undefined ||
-        step.errorAction !== undefined ||
-        step.resumeAction !== undefined ||
-        step.errorJumpNodeId !== undefined ||
-        step.resumeJumpNodeId !== undefined
-      ) {
-        issues.push(`step "${step.id}" add must not set update metadata`)
-      }
+    } else if (step.nodeId !== undefined) {
+      issues.push(`step "${step.id}" add must not set nodeId`)
     }
     if (
       step.repeat !== undefined &&

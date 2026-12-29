@@ -1456,6 +1456,7 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '禁止调用 dm_apply_commands、dm_validate_commands、dm_author_plan、dm_author_apply、dm_author_undo 等宿主工具，' +
       '禁止通过 pwsh/脚本/补丁直接改写任务文件或绕过流程编辑工具；流程节点和连线只能由 dm_chat_patch_workflow 或 dm_chat_plan 修改。' +
       '如果补丁或计划返回错误/issues，必须如实报告或修复，不能声称“已修改”。' +
+      '如果 dm_chat_plan 返回上游模型/服务错误（例如 Internal Server Error、RATE_LIMIT、服务超时），不要连续重复调用 dm_chat_plan 重试整轮规划；如实告知用户本次规划因上游模型服务暂时失败，已保存的结果表结构和入口页探测报告不会丢失，稍后可重新发送“继续”重试。' +
       'auto 模式下 dm_chat_plan 会自动应用计划并在结果中返回 applied=true 与 revision，' +
       '此时不要再次调用 dm_chat_apply，直接报告已应用的变更摘要。' +
       '只有 dm_chat_plan 明确返回 applied=false（手动模式或应用失败）时才按返回原因处理。' +

@@ -16,6 +16,7 @@ import {
   validateCommands,
   type EditCommand,
   type EditIssue,
+  type NodeInstance,
   type NodeType,
   type ParamFieldSpec,
   type ParamNode,
@@ -216,6 +217,7 @@ export function planToCommandBatch(
   const commands: EditCommand[] = []
   const nodeIds: Record<string, string> = {}
   const connectionIds: string[] = []
+  const addedNodesById = new Map<string, NodeInstance>()
   const usedNodeIds = new Set(Object.keys(options.workflow.nodes))
   const existingConnectionIds = Object.keys(options.workflow.connections)
 
@@ -296,8 +298,31 @@ export function planToCommandBatch(
     const node = createNodeInstance(type, {
       id: nodeId,
       idFactory: (path) => path,
+      ...(step.nodeName !== undefined ? { name: step.nodeName } : {}),
     })
+    if (step.nodeDescription !== undefined && step.nodeDescription !== null) {
+      node.description = step.nodeDescription
+    }
+    if (step.errorAction !== undefined) node.errorAction = step.errorAction
+    if (step.resumeAction !== undefined) node.resumeAction = step.resumeAction
+    addedNodesById.set(nodeId, node)
     commands.push({ op: 'add_node', node })
+  }
+
+  // Resolve jump targets declared with plan-local step ids on add steps.
+  for (const step of plan.steps) {
+    if ((step.action ?? 'add') !== 'add') continue
+    const nodeId = nodeIds[step.id]
+    const node = nodeId !== undefined ? addedNodesById.get(nodeId) : undefined
+    if (node === undefined) continue
+    if (step.errorJumpNodeId !== undefined && step.errorJumpNodeId !== null) {
+      node.errorJumpNodeId =
+        nodeIds[step.errorJumpNodeId] ?? step.errorJumpNodeId
+    }
+    if (step.resumeJumpNodeId !== undefined && step.resumeJumpNodeId !== null) {
+      node.resumeJumpNodeId =
+        nodeIds[step.resumeJumpNodeId] ?? step.resumeJumpNodeId
+    }
   }
 
   const knownNodeIds = new Set<string>([

@@ -2411,4 +2411,36 @@ describe('workflow planner', () => {
     ).toBe(true)
   })
 
+  it('accepts node metadata fields on add steps', () => {
+    const batch = planToCommandBatch(
+      {
+        goal: '添加带名称和失败策略的脚本节点',
+        summary: '添加一个脚本节点。',
+        steps: [
+          {
+            id: 'script',
+            title: '脚本',
+            typeKey: 'script.run',
+            reason: '测试节点元数据。',
+            nodeName: '自定义脚本',
+            nodeDescription: '用于测试描述',
+            errorAction: 'ignore',
+            resumeAction: 'runNext',
+            input: { script: 'console.log(1)' },
+          },
+        ],
+      },
+      { nodeTypes: registry(), workflow: emptyWorkflow() },
+    )
+    expect(batch.issues).toEqual([])
+    const add = batch.commands.find((command) => command.op === 'add_node')
+    expect(add).toBeDefined()
+    if (add?.op === 'add_node') {
+      expect(add.node.name).toBe('自定义脚本')
+      expect(add.node.description).toBe('用于测试描述')
+      expect(add.node.errorAction).toBe('ignore')
+      expect(add.node.resumeAction).toBe('runNext')
+    }
+  })
+
 })

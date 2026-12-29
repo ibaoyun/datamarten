@@ -113,4 +113,86 @@ describe('HarnessLlmRuntime', () => {
       }),
     ).rejects.toThrow('provider down')
   })
+
+  it('retries transient provider SERVER failures using the provider policy', async () => {
+    let attempts = 0
+    const runtime = new HarnessLlmRuntime({
+      llm: {
+        providerRetryPolicy: () => ({
+          mode: 'normal',
+          maxRetries: 2,
+          retryableCodes: ['SERVER'],
+          initialDelayMs: 1,
+          maxDelayMs: 2,
+          jitterRatio: 0,
+        }),
+        stream() {
+          attempts += 1
+          return (async function* () {
+            if (attempts < 3) {
+              yield {
+                type: 'finish',
+                reason: {
+                  kind: 'error',
+                  failure: {
+                    message: `Internal Server Error (request_id: req-${attempts})`,
+                    code: 'SERVER',
+                  },
+                },
+              }
+              return
+            }
+            yield {
+              type: 'block-end',
+              index: 0,
+              block: { type: 'text', text: 'recovered' },
+            }
+            yield { type: 'finish', reason: { kind: 'stop' } }
+          })()
+        },
+      },
+    } as never)
+    const result = await runtime.complete({
+      prompt: 'plan',
+      provider: 'mock',
+      model: 'mock',
+    })
+    expect(attempts).toBe(3)
+    expect(result.text).toBe('recovered')
+  })
+
+  it('does not retry non-retryable provider failures', async () => {
+    let attempts = 0
+    const runtime = new HarnessLlmRuntime({
+      llm: {
+        providerRetryPolicy: () => ({
+          mode: 'normal',
+          maxRetries: 2,
+          retryableCodes: ['SERVER'],
+          initialDelayMs: 1,
+          maxDelayMs: 2,
+          jitterRatio: 0,
+        }),
+        stream() {
+          attempts += 1
+          return (async function* () {
+            yield {
+              type: 'finish',
+              reason: {
+                kind: 'error',
+                failure: {
+                  message: 'invalid request',
+                  code: 'INVALID_REQUEST',
+                },
+              },
+            }
+          })()
+        },
+      },
+    } as never)
+    await expect(
+      runtime.complete({ prompt: 'plan', provider: 'mock', model: 'mock' }),
+    ).rejects.toThrow('invalid request')
+    expect(attempts).toBe(1)
+  })
 })
