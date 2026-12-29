@@ -53,6 +53,19 @@ describe('built-in capabilities', () => {
     expect(createBuiltinNodeUpgrades().validate(registry)).toEqual([])
   })
 
+  it('keeps counter example inputs within the declared input schema', () => {
+    const { registry } = setup()
+    for (const typeKey of ['flow.counter', 'flow.counter_reset']) {
+      const type = registry.require(typeKey)
+      const fieldNames = new Set(type.input.fields.map((field) => field.name))
+      for (const example of type.examples ?? []) {
+        for (const key of Object.keys(example.input ?? {})) {
+          expect(fieldNames.has(key), `${typeKey}.${key}`).toBe(true)
+        }
+      }
+    }
+  })
+
   it('marks typed key-value object fields with the row editor metadata', () => {
     const { registry } = setup()
     expect(

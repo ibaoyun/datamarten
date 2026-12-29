@@ -347,7 +347,7 @@ interface PersistedSession {
 type ChatEventInput = { type: string } & Record<string, unknown>
 
 const MAX_EVENTS = 500
-const DEFAULT_TURN_TIMEOUT_MS = 10 * 60_000
+const DEFAULT_TURN_TIMEOUT_MS = 20 * 60_000
 const SCOUT_TIMEOUT_MS = 10 * 60_000
 const DESTRUCTIVE_CHAT_TOOLS = new Set([
   'dm_chat_update_table_fields',
@@ -4249,7 +4249,11 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
         'Search the local PageSnapshot HTML or visible text like grep and return bounded context snippets. Use instead of requesting the full HTML.',
         {
           query: { type: 'string', required: true, description: 'Literal text or regex source to search.' },
-          regex: { type: 'string', description: 'Optional regex pattern; when omitted query is matched literally.' },
+          regex: {
+            oneOf: [{ type: 'string' }, { type: 'boolean' }],
+            description:
+              'Optional regex pattern string, or true to treat query as a regex pattern; when omitted/false query is matched literally.',
+          },
           limit: { type: 'integer', description: 'Maximum snippets; defaults to 10, max 50.' },
           contextChars: { type: 'integer', description: 'Context characters around each match; defaults to 80.' },
         },

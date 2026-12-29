@@ -1216,6 +1216,12 @@ describe('Harness authoring chat auto apply', () => {
     const snapshotId = captured.snapshotId
     replies.push(
       toolCall('call-links', 'dm_chat_page_link_patterns', { snapshotId }),
+      toolCall('call-search', 'dm_chat_page_search', {
+        snapshotId,
+        query: 'item',
+        regex: true,
+        limit: 1,
+      }),
       toolCall('call-read-dom', 'dm_chat_page_read_dom', {
         snapshotId,
         selector: '#list .item',
@@ -1263,6 +1269,12 @@ describe('Harness authoring chat auto apply', () => {
         count: 2,
       }),
     )
+    const searchResult = resultFor('call-search')
+    expect(searchResult?.['isError']).toBe(false)
+    expect(JSON.parse(String(searchResult?.['text']))).toMatchObject({
+      ok: true,
+      totalMatches: expect.any(Number),
+    })
     const domResult = resultFor('call-read-dom')
     expect(domResult?.['isError']).toBe(false)
     expect(JSON.parse(String(domResult?.['text']))).toMatchObject({
