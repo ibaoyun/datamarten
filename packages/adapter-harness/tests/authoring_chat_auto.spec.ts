@@ -170,7 +170,12 @@ interface FakeSubagentService {
 
 async function setup(
   replies: (string | StreamChunk[])[],
-  options: { subagents?: boolean; root?: string } = {},
+  options: {
+    subagents?: boolean
+    root?: string
+    browserSessionManager?: unknown
+    pwProfilesDir?: string
+  } = {},
 ) {
   const root =
     options.root ?? (await mkdtemp(join(tmpdir(), 'datamarten-chat-auto-')))
@@ -229,6 +234,12 @@ async function setup(
     service: ctx.datamarten.workflowService,
     authoring: ctx.datamarten.authoringService,
     dataDir,
+    ...(options.browserSessionManager !== undefined
+      ? { browserSessionManager: options.browserSessionManager as never }
+      : {}),
+    ...(options.pwProfilesDir !== undefined
+      ? { pwProfilesDir: options.pwProfilesDir }
+      : {}),
   })
   cleanups.push(() => chat.dispose())
   const task = await ctx.datamarten.workflowService.createTask({
@@ -782,4 +793,243 @@ describe('Harness authoring chat auto apply', () => {
     expect(serialized).toContain('本地文件权限：完全控制')
   })
 
+  it('shares the task Playwright session and profile with network inspection', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'datamarten-chat-inspect-'))
+    const profilesDir = join(root, 'profiles')
+    const manager = new FakeInspectBrowserManager()
+    const { chat, task } = await setup(
+      [
+        toolCall('call-inspect', 'dm_chat_inspect_network', {
+          url: 'https://example.com/list',
+          waitMs: 500,
+        }),
+        '探测完成。',
+      ],
+      {
+        root,
+        browserSessionManager: manager,
+        pwProfilesDir: profilesDir,
+      },
+    )
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '探测列表接口')
+    const events = await waitIdle(chat, info.sessionId)
+    const result = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-inspect',
+    )
+    expect(result?.['isError']).toBe(false)
+    expect(manager.acquireCalls).toHaveLength(1)
+    expect(manager.acquireCalls[0]).toEqual({
+      key: task.id,
+      options: {
+        headless: false,
+        userDataDir: join(profilesDir, task.id),
+      },
+    })
+    expect(manager.releaseCalls).toEqual([])
+    expect(manager.sessions.has(task.id)).toBe(true)
+    // The probe uses its own tab in the shared context and leaves the task page untouched.
+    const session = manager.sessions.get(task.id)!
+    expect(session.contextPages).toHaveLength(2)
+    expect(session.page.url()).toBe('about:blank')
+    expect(session.contextPages[1]?.url()).toBe('https://example.com/list')
+    const parsed = JSON.parse(String(result?.['text'])) as {
+      ok: boolean
+      loginRequired: boolean
+      hint?: string
+    }
+    expect(parsed.ok).toBe(true)
+    expect(parsed.loginRequired).toBe(false)
+    expect(parsed.hint).toContain('任务浏览器环境')
+  })
+
+  it('reuses an existing task browser session without replacing it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'datamarten-chat-inspect-'))
+    const manager = new FakeInspectBrowserManager()
+    const { chat, task } = await setup(
+      [
+        toolCall('call-inspect', 'dm_chat_inspect_network', {
+          url: 'https://example.com/list',
+          waitMs: 500,
+        }),
+        '探测完成。',
+      ],
+      {
+        root,
+        browserSessionManager: manager,
+        pwProfilesDir: join(root, 'profiles'),
+      },
+    )
+    const existing = await manager.acquire(task.id, { headless: false })
+    existing.page.setUrl('https://example.com/current')
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '再次探测列表接口')
+    const events = await waitIdle(chat, info.sessionId)
+    const result = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-inspect',
+    )
+    expect(result?.['isError']).toBe(false)
+    expect(manager.sessions.get(task.id)).toBe(existing)
+    expect(manager.releaseCalls).toEqual([])
+    expect(sessionPageUrl(existing)).toBe('https://example.com/current')
+    expect(existing.contextPages[1]?.url()).toBe('https://example.com/list')
+  })
+
+  it('mirrors task browser visibility and profile settings during inspection', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'datamarten-chat-inspect-'))
+    const manager = new FakeInspectBrowserManager()
+    const { ctx, chat, task } = await setup(
+      [
+        toolCall('call-inspect', 'dm_chat_inspect_network', {
+          url: 'https://example.com/list',
+          waitMs: 500,
+        }),
+        '探测完成。',
+      ],
+      {
+        root,
+        browserSessionManager: manager,
+        pwProfilesDir: join(root, 'profiles'),
+      },
+    )
+    await ctx.datamarten.workflowService.updateBrowserSettings(task.id, {
+      showBrowserWindow: false,
+      isolatedBrowser: false,
+    })
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '探测列表接口')
+    const events = await waitIdle(chat, info.sessionId)
+    const result = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-inspect',
+    )
+    expect(result?.['isError']).toBe(false)
+    expect(manager.acquireCalls[0]).toEqual({
+      key: task.id,
+      options: { headless: true },
+    })
+    expect(manager.releaseCalls).toEqual([])
+  })
+
 })
+
+interface FakeInspectListener {
+  (value: never): void
+}
+
+interface FakeInspectPage {
+  url(): string
+  setUrl(url: string): void
+  title(): Promise<string>
+  goto(url: string): Promise<null>
+  waitForTimeout(ms: number): Promise<void>
+  on(event: string, handler: FakeInspectListener): void
+  off(event: string, handler: FakeInspectListener): void
+  isClosed(): boolean
+  close(): Promise<void>
+}
+
+interface FakeInspectContext {
+  pages(): FakeInspectPage[]
+  newPage(): Promise<FakeInspectPage>
+  close(): Promise<void>
+  on(event: string, handler: FakeInspectListener): void
+  off(event: string, handler: FakeInspectListener): void
+}
+
+interface FakeInspectSession {
+  key: string
+  browser: { isConnected(): boolean }
+  context: FakeInspectContext
+  contextPages: FakeInspectPage[]
+  page: FakeInspectPage
+  kind: string
+  headless?: boolean
+  userDataDir?: string
+}
+
+function fakeInspectPage(): FakeInspectPage {
+  let url = 'about:blank'
+  let closed = false
+  const page: FakeInspectPage = {
+    url: () => url,
+    setUrl: (next) => {
+      url = next
+    },
+    title: async () => '公告列表',
+    goto: async (next) => {
+      url = next
+      return null
+    },
+    waitForTimeout: async () => undefined,
+    on: () => undefined,
+    off: () => undefined,
+    isClosed: () => closed,
+    close: async () => {
+      closed = true
+    },
+  }
+  return page
+}
+
+class FakeInspectBrowserManager {
+  readonly acquireCalls: Array<{
+    key: string
+    options: Record<string, unknown>
+  }> = []
+  readonly releaseCalls: string[] = []
+  readonly sessions = new Map<string, FakeInspectSession>()
+
+  async acquire(
+    key: string,
+    options: Record<string, unknown> = {},
+  ): Promise<FakeInspectSession> {
+    this.acquireCalls.push({ key, options })
+    const existing = this.sessions.get(key)
+    if (existing !== undefined && !existing.page.isClosed()) return existing
+    const contextPages: FakeInspectPage[] = []
+    const context: FakeInspectContext = {
+      pages: () => contextPages,
+      newPage: async () => {
+        const page = fakeInspectPage()
+        contextPages.push(page)
+        return page
+      },
+      close: async () => undefined,
+      on: () => undefined,
+      off: () => undefined,
+    }
+    const page = await context.newPage()
+    const session: FakeInspectSession = {
+      key,
+      browser: { isConnected: () => true },
+      context,
+      contextPages,
+      page,
+      kind: 'chromium',
+      ...(typeof options.headless === 'boolean'
+        ? { headless: options.headless }
+        : {}),
+      ...(typeof options.userDataDir === 'string'
+        ? { userDataDir: options.userDataDir }
+        : {}),
+    }
+    this.sessions.set(key, session)
+    return session
+  }
+
+  async release(key: string): Promise<void> {
+    this.releaseCalls.push(key)
+    this.sessions.delete(key)
+  }
+
+  get(key: string): FakeInspectSession | undefined {
+    return this.sessions.get(key)
+  }
+}
+
+function sessionPageUrl(session: FakeInspectSession): string {
+  return session.page.url()
+}

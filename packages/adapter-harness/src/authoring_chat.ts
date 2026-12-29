@@ -11,6 +11,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type {
+  BrowserSession,
   BrowserSessionManager,
   ComponentManager,
   ComponentWriteInput,
@@ -1361,6 +1362,8 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '只有 dm_chat_plan 明确返回 applied=false（手动模式或应用失败）时才按返回原因处理。' +
       '不要调用 dm_chat_undo；用户可能在你回复期间应用计划，revision 变化是正常的。\n' +
       '如果用户要求字段与目标网站匹配，先调用 dm_chat_inspect_url 探测；' +
+      '页面为动态渲染、数据来自 Fetch/XHR 或需要登录时，使用 dm_chat_inspect_network 探测；' +
+      '它复用任务浏览器环境（与流程 Playwright 节点共享会话和登录态），遇到登录页时提示用户在任务浏览器窗口登录后再次探测。' +
       '没有提供 URL/接口时先询问 URL，不要猜测字段，也不要用建节点代替建表。\n' +
       '最终回复必须面向业务用户：不得出现源码路径、文件名、行号、包名、函数名、typeKey 或“某文件某行”的实现分析。\n';
 
@@ -1447,6 +1450,11 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
   private chatPresetReady: Promise<void> | undefined
   private subagentProviderDispose: (() => void) | undefined
   private readonly subagentJobs = new Map<string, SubagentJob>()
+  /** Reused probe tab per task inside the shared task browser context. */
+  private readonly inspectPages = new Map<
+    string,
+    { context: BrowserSession['context']; page: BrowserSession['page'] }
+  >()
   private readonly experience: ExperienceRecorder
   private readonly memoryStore: TaskMemoryStore | undefined
 
@@ -1863,6 +1871,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       }
     }
     this.subagentJobs.clear()
+    this.inspectPages.clear()
     for (const session of this.sessions.values()) {
       this.clearTurnTimer(session)
       session.disposeEvents()
@@ -4406,7 +4415,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       defineTool({
         name: 'dm_chat_inspect_network',
         description:
-          'Open a page in Playwright and capture fetch/XHR API calls. Use this for API-first scraping: find the JSON endpoint, method, headers and payload before falling back to DOM actions.',
+          "Open a page in the task's shared Playwright browser environment and capture fetch/XHR API calls. Uses the same task-scoped browser session and persistent profile as workflow Playwright nodes, so login state is shared and retained; probe uses its own tab without closing the task browser session. Use this for API-first scraping: find the JSON endpoint, method, headers and payload before falling back to DOM actions.",
         parameters: {
           url: { type: 'string', required: true, description: 'Page URL.' },
           waitMs: {
@@ -4432,22 +4441,42 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
           const globalSettings = await service
             .getGlobalTaskSettings()
             .catch(() => undefined)
-          const settings = globalSettings?.browserOverrideEnabled === true
-            ? globalSettings
-            : task.browserSettings
-          const key = `inspect:${session.info.sessionId}:${randomUUID()}`
+          const settings =
+            globalSettings?.browserOverrideEnabled === true
+              ? {
+                  showBrowserWindow: globalSettings.showBrowserWindow,
+                  isolatedBrowser: globalSettings.isolatedBrowser,
+                }
+              : (task.browserSettings ?? {
+                  showBrowserWindow: true,
+                  isolatedBrowser: true,
+                })
+          // Keep AI probing inside the same task-scoped Playwright session and
+          // persistent profile that workflow Playwright nodes use.
+          const key = taskId
           const browserSession = await browserManager.acquire(key, {
-            headless: !(settings?.showBrowserWindow ?? false),
-            ...(settings?.isolatedBrowser === true
+            headless: !settings.showBrowserWindow,
+            ...(settings.isolatedBrowser
               ? {
                   userDataDir: join(pwProfilesDir, taskId),
                 }
               : {}),
           })
-          const onAbort = (): void => {
-            void browserManager.release(key).catch(() => undefined)
+          const existingProbe = chat.inspectPages.get(taskId)
+          let page: BrowserSession['page']
+          if (
+            existingProbe !== undefined &&
+            existingProbe.context === browserSession.context &&
+            !existingProbe.page.isClosed()
+          ) {
+            page = existingProbe.page
+          } else {
+            page = await browserSession.context.newPage()
+            chat.inspectPages.set(taskId, {
+              context: browserSession.context,
+              page,
+            })
           }
-          signal?.addEventListener('abort', onAbort, { once: true })
           const candidates: Array<Record<string, unknown>> = []
           const byRequest = new Map<InspectRequest, Record<string, unknown>>()
           const pendingReads: Array<Promise<void>> = []
@@ -4497,16 +4526,32 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
               )
             }
           }
-          browserSession.context.on('request', onRequest)
-          browserSession.context.on('response', onResponse)
+          page.on('request', onRequest)
+          page.on('response', onResponse)
           try {
-            await browserSession.page.goto(args.url, {
+            await page.goto(args.url, {
               waitUntil: 'domcontentloaded',
               timeout: 30_000,
             })
-            await browserSession.page.waitForTimeout(
-              Math.min(20_000, Math.max(500, args.waitMs ?? 5_000)),
+            const waitMs = Math.min(
+              20_000,
+              Math.max(500, args.waitMs ?? 5_000),
             )
+            await new Promise<void>((resolve) => {
+              if (signal?.aborted === true) {
+                resolve()
+                return
+              }
+              const timer = setTimeout(() => {
+                signal?.removeEventListener('abort', onAbortWait)
+                resolve()
+              }, waitMs)
+              const onAbortWait = (): void => {
+                clearTimeout(timer)
+                resolve()
+              }
+              signal?.addEventListener('abort', onAbortWait, { once: true })
+            })
             throwIfAborted(signal)
             await Promise.allSettled(pendingReads)
             const compactCandidates = candidates.map((candidate) => {
@@ -4528,31 +4573,45 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
               }
               return next
             })
+            const finalUrl = page.url()
+            const title = await page.title().catch(() => '')
+            const loginRequired =
+              /(?:^|[/.?#&=_-])(?:login|signin|sign-in|sso|oauth|auth)(?:[/.?#&=_-]|$)/i.test(
+                finalUrl,
+              ) ||
+              /(?:登录|登陆|sign\s*in|log\s*in)/i.test(title)
+            const defaultHint =
+              compactCandidates.length === 0
+                ? '没有捕获到 fetch/XHR；页面可能需要点击或滚动后才会请求接口。'
+                : '优先使用 candidates 中返回 JSON 的接口，复用其 method/url/headers/postData。'
+            const sharedHint =
+              '本次探测复用任务浏览器环境，登录状态与流程 Playwright 节点共享；会话保持打开。'
             return json({
               ok: true,
-              url: browserSession.page.url(),
-              title: await browserSession.page.title().catch(() => ''),
+              url: finalUrl,
+              title,
+              loginRequired,
               candidateCount: compactCandidates.length,
               candidates: compactCandidates,
               ...(compactCandidates.length >= maxRequests
                 ? {
                     truncated: true,
-                    hint: '捕获数量达到上限，可调小 waitMs 或聚焦页面操作后重试。',
+                    hint: `捕获数量达到上限，可调小 waitMs 或聚焦页面操作后重试。${sharedHint}`,
                   }
                 : {}),
-              ...(compactCandidates.length === 0
+              ...(loginRequired
                 ? {
-                    hint: '没有捕获到 fetch/XHR；页面可能需要点击或滚动后才会请求接口。',
+                    hint:
+                      (settings.showBrowserWindow
+                        ? '当前页面可能需要登录。请在任务浏览器窗口完成登录后再次调用本工具；'
+                        : '当前页面可能需要登录。请先在任务设置中开启“显示浏览器窗口”，再重新调用本工具并在浏览器窗口完成登录；') +
+                      sharedHint,
                   }
-                : {
-                    hint: '优先使用 candidates 中返回 JSON 的接口，复用其 method/url/headers/postData。',
-                  }),
+                : { hint: `${defaultHint}${sharedHint}` }),
             })
           } finally {
-            signal?.removeEventListener('abort', onAbort)
-            browserSession.context.off('request', onRequest)
-            browserSession.context.off('response', onResponse)
-            await browserManager.release(key).catch(() => undefined)
+            page.off('request', onRequest)
+            page.off('response', onResponse)
           }
         },
       }),
