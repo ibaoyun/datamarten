@@ -914,6 +914,17 @@ class _LastRunLabel extends StatelessWidget {
       mainAxisSize: MainAxisSize.max,
       children: [
         statusWidget,
+        if (time != null) ...[
+          const SizedBox(width: 6),
+          Text(
+            time,
+            style: const TextStyle(
+              fontSize: 11,
+              color: Colors.white38,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ],
         if (nodePath != null && nodePath.isNotEmpty) ...[
           const SizedBox(width: 6),
           Flexible(
@@ -925,16 +936,6 @@ class _LastRunLabel extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 11, color: Color(0xFF79B8FF)),
               ),
-            ),
-          ),
-        ] else if (time != null) ...[
-          const SizedBox(width: 6),
-          Text(
-            time,
-            style: const TextStyle(
-              fontSize: 11,
-              color: Colors.white38,
-              fontFamily: 'monospace',
             ),
           ),
         ],
