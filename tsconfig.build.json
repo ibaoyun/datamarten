@@ -5,6 +5,7 @@
     { "path": "./packages/contracts" },
     { "path": "./packages/catalog" },
     { "path": "./packages/storage" },
+    { "path": "./packages/feature-library" },
     { "path": "./packages/dataset" },
     { "path": "./packages/builtin" },
     { "path": "./packages/executors" },

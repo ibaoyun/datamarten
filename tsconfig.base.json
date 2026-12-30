@@ -26,6 +26,7 @@
       "@datamarten/contracts": ["./packages/contracts/src"],
       "@datamarten/catalog": ["./packages/catalog/src"],
       "@datamarten/storage": ["./packages/storage/src"],
+      "@datamarten/feature-library": ["./packages/feature-library/src"],
       "@datamarten/dataset": ["./packages/dataset/src"],
       "@datamarten/builtin": ["./packages/builtin/src"],
       "@datamarten/executors": ["./packages/executors/src"],
