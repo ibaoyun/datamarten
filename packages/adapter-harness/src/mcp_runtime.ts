@@ -9,7 +9,7 @@ import {
   StdioClientTransport,
   getDefaultEnvironment,
 } from '@modelcontextprotocol/client/stdio'
-import type { McpCallResult, McpServer } from '@datamarten/core'
+import { DATAMARTEN_VERSION, type McpCallResult, type McpServer } from '@datamarten/core'
 import type {
   McpRuntime,
   McpRuntimeTool,
@@ -110,7 +110,7 @@ export class HarnessMcpRuntime implements McpRuntime {
     const existing = this.sessions.get(server.id)
     if (existing !== undefined) return existing.client
     const client = new Client(
-      { name: 'datamarten', version: '1.0.0' },
+      { name: 'datamarten', version: DATAMARTEN_VERSION },
       { capabilities: {} },
     )
     const transport = this.transportFor(server)

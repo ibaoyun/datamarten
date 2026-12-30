@@ -28,6 +28,7 @@ const packages = [
   'executors',
   'storage',
   'adapter-standalone',
+  'feature-library',
 ]
 
 const failures = []

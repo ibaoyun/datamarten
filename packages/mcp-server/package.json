@@ -1,7 +1,7 @@
 {
   "name": "@datamarten/mcp-server",
   "description": "DataMarten MCP server: workflow/catalog resources, task operations, and authoring tools over stdio and Streamable HTTP.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

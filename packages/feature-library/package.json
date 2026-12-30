@@ -1,7 +1,7 @@
 {
   "name": "@datamarten/feature-library",
   "description": "SQLite-backed AI feature library for website authoring experience.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

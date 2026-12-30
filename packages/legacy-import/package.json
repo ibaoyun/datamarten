@@ -1,7 +1,7 @@
 {
   "name": "@datamarten/legacy-import",
   "description": "Import dataC .tsk tasks and SQLite datasets into DataMarten, with dual-run comparison.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

@@ -1,7 +1,7 @@
 {
   "name": "@datamarten/planner",
   "description": "AI workflow planner: turn a natural-language goal plus catalog candidates into a validated step plan.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "main": "lib/types/index.js",

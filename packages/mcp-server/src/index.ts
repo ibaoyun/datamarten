@@ -14,7 +14,7 @@ import {
   registerBuiltinNodes,
 } from '@datamarten/builtin'
 import { CapabilityCatalog } from '@datamarten/catalog'
-import { CapabilityRegistry, type RunRecord } from '@datamarten/core'
+import { CapabilityRegistry, DATAMARTEN_VERSION, type RunRecord } from '@datamarten/core'
 import { AuthoringService } from '@datamarten/planner'
 import { createBuiltinExecutorRegistry } from '@datamarten/executors'
 import type { AgentRuntime } from '@datamarten/contracts'
@@ -127,7 +127,7 @@ export function createDataMartenMcpServer(
 
   const server = new McpServer({
     name: options.name ?? 'datamarten',
-    version: options.version ?? '1.0.0',
+    version: options.version ?? DATAMARTEN_VERSION,
   })
 
   registerResources(server, service)
