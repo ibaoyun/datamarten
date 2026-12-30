@@ -262,6 +262,10 @@ export async function planWorkflowWithRepair(
       const requirementIssues = validatePlanRequirements(plan, {
         brief,
         blueprint,
+        snapshot:
+          options.catalog instanceof CapabilitySnapshot
+            ? options.catalog
+            : options.catalog.snapshot(),
         workflow: options.domainWorkflow,
         ...(options.blueprintWorkflowRole !== undefined
           ? { workflowRole: options.blueprintWorkflowRole }

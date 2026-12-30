@@ -30,6 +30,10 @@ import {
   type ResultTableSchema,
 } from './result_schema.ts'
 import {
+  CapabilityConstraintValidator,
+  fallbackConstraintSnapshot,
+} from './capability_constraints.ts'
+import {
   normalizeEntryProbeReport,
   probeExpectsLandingOnly,
   type EntryProbeReport,
@@ -2388,6 +2392,8 @@ export interface PlanRequirementContext {
   blueprint?: WorkflowBlueprint
   workflow?: unknown
   workflowRole?: BlueprintWorkflowRole
+  /** Capability snapshot used to evaluate node-local constraints. */
+  snapshot?: CapabilitySnapshot
 }
 
 /** Check mandatory requirements and the Playwright-open precondition. */
@@ -2488,9 +2494,15 @@ export function validatePlanRequirements(
     )
   }
 
-  // Playwright HTTP request precondition: an upstream Playwright open node
-  // must exist in the same workflow (existing connected node or plan step).
-  issues.push(...validatePlaywrightRequestPrecondition(plan, context.workflow))
+  // Node-local capability constraints (preceding capabilities, forbidden
+  // combinations and parameter shapes) share their definitions with prompts.
+  issues.push(
+    ...new CapabilityConstraintValidator().validate({
+      plan,
+      workflow: context.workflow,
+      snapshot: context.snapshot ?? fallbackConstraintSnapshot(),
+    }),
+  )
   return issues
 }
 
@@ -2633,161 +2645,4 @@ function collectWorkflowNodes(workflow: unknown): Array<{
     })
   }
   return result
-}
-
-interface ExistingConnection {
-  id?: string
-  sourceId: string
-  targetId: string
-}
-
-function collectWorkflowConnections(workflow: unknown): ExistingConnection[] {
-  if (workflow === null || typeof workflow !== 'object') return []
-  const raw = (workflow as { connections?: unknown }).connections
-  const connections = Array.isArray(raw)
-    ? raw
-    : raw !== null && typeof raw === 'object'
-      ? Object.values(raw)
-      : []
-  const result: ExistingConnection[] = []
-  for (const item of connections) {
-    if (item === null || typeof item !== 'object') continue
-    const connection = item as Record<string, unknown>
-    const source =
-      typeof connection['sourceId'] === 'string'
-        ? connection['sourceId']
-        : connection['from'] !== null &&
-            typeof connection['from'] === 'object' &&
-            typeof (connection['from'] as { nodeId?: unknown }).nodeId === 'string'
-          ? ((connection['from'] as { nodeId: string }).nodeId)
-          : undefined
-    const target =
-      typeof connection['targetId'] === 'string'
-        ? connection['targetId']
-        : connection['to'] !== null &&
-            typeof connection['to'] === 'object' &&
-            typeof (connection['to'] as { nodeId?: unknown }).nodeId === 'string'
-          ? ((connection['to'] as { nodeId: string }).nodeId)
-          : undefined
-    if (source === undefined || target === undefined) continue
-    result.push({
-      ...(typeof connection['id'] === 'string' ? { id: connection['id'] } : {}),
-      sourceId: source,
-      targetId: target,
-    })
-  }
-  return result
-}
-
-function validatePlaywrightRequestPrecondition(
-  plan: WorkflowPlan,
-  workflow: unknown,
-): string[] {
-  const issues: string[] = []
-  const requestSteps = plan.steps.filter(
-    (step) =>
-      step.typeKey === 'browser.playwright.request' &&
-      (step.action ?? 'add') !== 'delete',
-  )
-  if (requestSteps.length === 0) return issues
-
-  const existingNodes = collectWorkflowNodes(workflow)
-  const existingNodeTypes = new Map(existingNodes.map((node) => [node.id, node.typeKey]))
-  const deletedNodeIds = new Set(
-    plan.steps
-      .filter((step) => step.action === 'delete' && step.nodeId !== undefined)
-      .map((step) => step.nodeId!),
-  )
-  // Build graph over workflow node ids. Plan step ids resolve to the existing
-  // node id for update steps or to the step id for new nodes.
-  const stepNodeId = new Map<string, string>()
-  const typeByNodeId = new Map<string, string>()
-  for (const [id, typeKey] of existingNodeTypes) {
-    if (!deletedNodeIds.has(id)) typeByNodeId.set(id, typeKey)
-  }
-  for (const step of plan.steps) {
-    const action = step.action ?? 'add'
-    if (action === 'delete') continue
-    const nodeId = action === 'update' && step.nodeId !== undefined
-      ? step.nodeId
-      : step.id
-    stepNodeId.set(step.id, nodeId)
-    typeByNodeId.set(nodeId, step.typeKey)
-  }
-
-  const upstream = new Map<string, Set<string>>()
-  const addEdge = (source: string, target: string): void => {
-    if (!upstream.has(target)) upstream.set(target, new Set())
-    upstream.get(target)!.add(source)
-  }
-  const removedConnectionIds = new Set(
-    (plan.connections ?? [])
-      .filter(
-        (edit) =>
-          edit.action === 'disconnect' && typeof edit.connectionId === 'string',
-      )
-      .map((edit) => edit.connectionId as string),
-  )
-  const removedEdges = new Set(
-    (plan.connections ?? [])
-      .filter(
-        (edit) =>
-          edit.action === 'disconnect' &&
-          edit.sourceNodeId !== undefined &&
-          edit.targetNodeId !== undefined,
-      )
-      .map((edit) => `${edit.sourceNodeId}->${edit.targetNodeId}`),
-  )
-  for (const connection of collectWorkflowConnections(workflow)) {
-    if (connection.id !== undefined && removedConnectionIds.has(connection.id)) {
-      continue
-    }
-    if (removedEdges.has(`${connection.sourceId}->${connection.targetId}`)) {
-      continue
-    }
-    addEdge(connection.sourceId, connection.targetId)
-  }
-  for (const edit of plan.connections ?? []) {
-    if (edit.action !== 'connect') continue
-    if (edit.sourceNodeId === undefined || edit.targetNodeId === undefined) {
-      continue
-    }
-    addEdge(
-      stepNodeId.get(edit.sourceNodeId) ?? edit.sourceNodeId,
-      stepNodeId.get(edit.targetNodeId) ?? edit.targetNodeId,
-    )
-  }
-  for (const step of plan.steps) {
-    if ((step.action ?? 'add') === 'delete') continue
-    const targetNodeId = stepNodeId.get(step.id) ?? step.id
-    for (const dependency of step.dependsOn ?? []) {
-      addEdge(
-        stepNodeId.get(dependency) ?? dependency,
-        targetNodeId,
-      )
-    }
-  }
-
-  const hasUpstreamOpen = (nodeId: string): boolean => {
-    const visited = new Set<string>()
-    const stack = [...(upstream.get(nodeId) ?? [])]
-    while (stack.length > 0) {
-      const current = stack.pop()!
-      if (visited.has(current)) continue
-      visited.add(current)
-      if (typeByNodeId.get(current) === 'browser.playwright.open') return true
-      for (const parent of upstream.get(current) ?? []) stack.push(parent)
-    }
-    return false
-  }
-
-  for (const step of requestSteps) {
-    const nodeId = stepNodeId.get(step.id) ?? step.id
-    if (!hasUpstreamOpen(nodeId)) {
-      issues.push(
-        `step "${step.id}" uses browser.playwright.request without a preceding browser.playwright.open node in the same workflow; open Playwright first (add an upstream browser.playwright.open step or keep an existing connected open node)`,
-      )
-    }
-  }
-  return issues
 }

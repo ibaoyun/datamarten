@@ -251,6 +251,11 @@ export class AuthoringService {
     this.loadPlans()
   }
 
+  /** Immutable view of the live capability catalog for AI lookup tools. */
+  capabilitySnapshot(): import('@datamarten/catalog').CapabilitySnapshot {
+    return this.options.catalog.snapshot()
+  }
+
   /** Compute a blueprint, provision its tables, and plan the target workflow(s). */
   async plan(input: CreateAuthoringPlanInput): Promise<AuthoringPlanSession> {
     const workflowId = await this.resolveWorkflowId(

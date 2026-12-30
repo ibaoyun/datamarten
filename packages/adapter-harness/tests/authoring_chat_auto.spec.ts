@@ -1337,6 +1337,68 @@ describe('Harness authoring chat auto apply', () => {
     expect(text).not.toContain('sk-secret-value')
   })
 
+  it('looks up node capability documentation through chat tools', async () => {
+    const { chat, task } = await setup([
+      toolCall('call-cap-groups', 'dm_chat_list_capability_groups', {}),
+      toolCall('call-cap-search', 'dm_chat_search_capabilities', {
+        query: 'browser.playwright.request',
+        category: 'browser',
+        subcategory: 'network',
+      }),
+      toolCall('call-cap-get', 'dm_chat_get_capability', {
+        typeKey: 'browser.playwright.request',
+      }),
+      '已查看节点说明。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '查看 Playwright HTTP 请求节点说明')
+    const events = await waitIdle(chat, info.sessionId)
+    const resultFor = (callId: string) =>
+      events.find(
+        (event) =>
+          event.type === 'tool_result' && event['callId'] === callId,
+      )
+    const groupsResult = resultFor('call-cap-groups')
+    expect(groupsResult?.['isError']).toBe(false)
+    const groups = JSON.parse(String(groupsResult?.['text'])) as {
+      ok: boolean
+      groups: Array<{ category: string }>
+    }
+    expect(groups.ok).toBe(true)
+    expect(groups.groups.some((group) => group.category === 'browser')).toBe(
+      true,
+    )
+
+    const searchResult = resultFor('call-cap-search')
+    expect(searchResult?.['isError']).toBe(false)
+    const search = JSON.parse(String(searchResult?.['text'])) as {
+      matches: Array<{ typeKey: string }>
+    }
+    expect(search.matches.map((match) => match.typeKey)).toContain(
+      'browser.playwright.request',
+    )
+
+    const getResult = resultFor('call-cap-get')
+    expect(getResult?.['isError']).toBe(false)
+    const capability = JSON.parse(String(getResult?.['text'])) as {
+      capability: {
+        typeKey: string
+        constraints: string[]
+        inputs: Array<{ name: string; description?: string }>
+      }
+      plannerText: string
+    }
+    expect(capability.capability.typeKey).toBe('browser.playwright.request')
+    expect(capability.capability.constraints.join('\n')).toContain(
+      'browser.playwright.open',
+    )
+    expect(
+      capability.capability.inputs.find((field) => field.name === 'url')
+        ?.description,
+    ).toContain('请求地址')
+    expect(capability.plannerText).toContain('When to use:')
+  })
+
   it('extracts schema hints from an xlsx attachment', async () => {
     const workbook = new ExcelJS.Workbook()
     const sheet = workbook.addWorksheet('公告')

@@ -16,8 +16,10 @@ import {
   BlueprintCandidateSelector,
   PlanningSession,
   buildPlannerPrompt,
+  buildPlanningBrief,
   capabilityDirectoryText,
   normalizeEntryProbeReport,
+  validatePlanRequirements,
 } from '../src/index.ts'
 
 function builtinCatalog(): CapabilityCatalog {
@@ -93,6 +95,75 @@ describe('capability snapshots and presenters', () => {
     })
     expect(prompt).toContain('要打开的页面地址。')
     expect(prompt).toContain('When not to use:')
+  })
+
+  it('attaches node-local constraints and renders them in planner cards', () => {
+    const snapshot = builtinCatalog().snapshot()
+    const request = snapshot.definition('browser.playwright.request')!
+    expect(
+      request.constraints.some(
+        (constraint) => constraint.kind === 'requires_preceding_capability',
+      ),
+    ).toBe(true)
+    const click = snapshot.definition('browser.playwright.click')!
+    expect(
+      click.constraints.some(
+        (constraint) => constraint.kind === 'parameter_shape',
+      ),
+    ).toBe(true)
+    const card = new PlannerCapabilityCardPresenter().present(request)
+    expect(card.constraints.join('\n')).toContain('browser.playwright.open')
+    const rendered = new PlannerPromptRenderer(DEFAULT_PLANNER_BUDGET).render(
+      card,
+    )
+    expect(rendered.text).toContain('browser.playwright.open')
+    expect(rendered.text).toContain('Constraints:')
+  })
+
+  it('validates node-local constraints through the shared validator', () => {
+    const snapshot = builtinCatalog().snapshot()
+    const brief = buildPlanningBrief({ goal: '采集页面' })
+    const requestPlan = {
+      goal: '采集页面',
+      summary: '请求页面',
+      steps: [
+        {
+          id: 'request',
+          title: '请求页面',
+          typeKey: 'browser.playwright.request',
+          reason: '复用浏览器会话',
+        },
+      ],
+    }
+    const issues = validatePlanRequirements(requestPlan, {
+      brief,
+      snapshot,
+    })
+    expect(issues.join('\n')).toContain('browser.playwright.open')
+    expect(issues.join('\n')).toContain('必须先在同一流程中')
+
+    const validPlan = {
+      goal: '采集页面',
+      summary: '先打开再请求',
+      steps: [
+        {
+          id: 'open',
+          title: '打开页面',
+          typeKey: 'browser.playwright.open',
+          reason: '建立会话',
+        },
+        {
+          id: 'request',
+          title: '请求页面',
+          typeKey: 'browser.playwright.request',
+          reason: '复用浏览器会话',
+          dependsOn: ['open'],
+        },
+      ],
+    }
+    expect(
+      validatePlanRequirements(validPlan, { brief, snapshot }),
+    ).toEqual([])
   })
 
   it('audits every built-in capability without issues', () => {

@@ -58,25 +58,19 @@ whenToUse: Use when the user asks to create, change, explain, or repair a DataMa
 - **Atomic preset node** when the capability directly matches the step.
 - **Playwright nodes** (`browser.playwright.*`) are the default for website
   collection and browser-session/API calls; plain `http.request` is only for
-  confirmed simple stateless APIs. A `browser.playwright.request` node must be
-  preceded by `browser.playwright.open` in the same workflow. Configured WebAPI
-  methods are optional resources, not default steps: use **`api.method`** only
-  when the user explicitly asks to call a configured WebAPI service/interface
-  (or an explicit requirement names that method); never infer a call from
-  keyword overlap with a configured method name. When the user explicitly names
-  a configured API/service, never substitute a generic HTTP/browser request for
-  that requirement. Playwright selector
-  inputs (`selector`, drag `source`/`target`, snapshot/screenshot `target`) are
-  selector arrays ordered from preferred to fallback; the runtime takes the
-  first selector that exists in the page and ignores later ones. Do not join
-  multiple selectors into one string.
-- Read page or element HTML with `browser.playwright.get_element_html`: leave
-  `selector` empty or use `["html"]`/`["body"]` for the whole page
-  (`outer: true` for the `<html>` wrapper), or provide element selector arrays.
-  Do not use `script.run` or `eval` to fetch or assemble page HTML.
-- **Data nodes** (`data.object_make`, `data.json_parse`, `data.type_convert`,
-  `data.first_not_null`, `data.operation`, `data.table_*`, etc.) are preferred
-  over scripts for ordinary data shaping.
+  confirmed simple stateless APIs. Follow each capability's documented inputs
+  and constraints (for example required preceding nodes and selector arrays)
+  instead of memorizing node-specific details here.
+- Configured WebAPI methods are optional resources, not default steps: use
+  **`api.method`** only when the user explicitly asks to call a configured
+  WebAPI service/interface (or an explicit requirement names that method);
+  never infer a call from keyword overlap with a configured method name. When
+  the user explicitly names a configured API/service, never substitute a
+  generic HTTP/browser request for that requirement.
+- Use capability lookup/read tools when available to inspect the full
+  documentation and constraints of a node before using it.
+- **Data nodes** (`data.*`) are preferred over scripts for ordinary data
+  shaping; use capability lookup to choose the focused node and its parameters.
 - **`script.run`** is the fallback for complex deterministic parsing/
   transformation/formatting that no preset covers; keep it small and
   JSON-in/JSON-out.

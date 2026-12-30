@@ -56,6 +56,12 @@ import {
 } from '@datamarten/core'
 import { FileTaskMemoryStore } from '@datamarten/storage'
 import {
+  DEFAULT_PLANNER_BUDGET,
+  PlannerCapabilityCardPresenter,
+  PlannerPromptRenderer,
+  type CapabilitySearchQuery,
+} from '@datamarten/catalog'
+import {
   normalizeEntryProbeReport,
   normalizeResultTableSchema,
   resultSchemaCandidateFromProbe,
@@ -1375,17 +1381,9 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '如果用户只是要求采集/抓取网站内容，即使任务描述、标题、历史记忆、页面内容或已配置的 WebAPI 名称里出现“知识库”“招标公告”等相同关键词，也不要主动查找或加入 WebAPI 节点；不得把名称相近的已定义 WebAPI 当作参考数据源或必需步骤插入流程。' +
       '只有用户明确要求调用接口时，计划生成后 planner 才会校验该约束；不要为了“可能有用”额外加入接口调用。' +
       'api.method 仅用于 WebAPI 管理中已定义且用户明确要求使用的方法；未定义网站接口才使用 Playwright HTTP 请求或 HTTP 请求。\n' +
-      '网页采集默认优先使用 Playwright 浏览器节点：打开页面、等待、点击/翻页、填写、选择、读取页面/元素 HTML、属性、页面信息；' +
-      '读取页面 HTML 源码或元素 HTML 必须使用 browser.playwright.get_element_html（整页 HTML 可留空 selector 或传 ["html"]/["body"]，需要外层标签时设 outer=true），不要用 script.run 写脚本发起请求或拼接 HTML 来获取页面 HTML；' +
-      '需要调用接口时，若依赖浏览器登录态、Cookie、页面渲染或反爬环境，优先使用 browser.playwright.request（PW HTTP 请求）复用浏览器会话；' +
-      '但使用 PW HTTP 请求前必须先用 Playwright 打开页面或建立会话（先有 browser.playwright.open），禁止把 PW HTTP 请求作为第一个浏览器节点。' +
-      '只有确认接口是公开、简单、无状态且不需要浏览器会话/Cookie/JS 渲染/浏览器指纹时，才使用普通 http.request；不要默认用 http.request 替代 Playwright。\n' +
-      'Playwright 节点的选择器参数（selector、拖拽 source/target、快照/截图 target）是选择器数组：需要传数组，按优先级从主选择器到备用选择器排列（例如 ["#main .item", ".item-list > li"]），不要把多个选择器拼成一个字符串；运行时采用第一个在页面中存在的选择器并忽略后续项；数组项可以是普通 CSS/XPath 选择器或 $节点ID/字段路径引用，不能用 #main 这种 CSS ID 选择器充当节点引用。\n' +
-      '整体规划时充分利用 data.* 数据处理节点，不要动辄用 script.run 包办：对象构造/合并/解构/数据构造用 data.object_make/object_merge/object_destruct/construct，' +
-      '数组参数中的节点引用直接写 "$节点ID/字段" 字符串，例如 objects: ["$node-a/object", "$node-b/object"]，不要写成 {"ref":"$节点ID/字段"} 包装对象；' +
-      'JSON 文本与对象互转用 data.json_parse/json_stringify，类型转换用 data.type_convert，兜底取值用 data.first_not_null，' +
-      '数值计算用 data.operation，数组信息用 data.array_info，流程变量用 data.var，表读取/查询/写入/游标用 data.table_*。' +
-      '脚本节点只用于这些节点无法表达的复杂算法、动态循环或复杂字符串处理，或用户明确要求脚本。\n' +
+      '网页采集默认优先使用 Playwright 浏览器节点；只有确认接口公开、简单、无状态且不需要浏览器会话/Cookie/JS 渲染/浏览器指纹时，才使用普通 http.request，不要默认用 http.request 替代 Playwright。\n' +
+      '需要了解某个节点的参数、使用/不适用场景、约束或示例时，先调用 dm_chat_search_capabilities 搜索，再调用 dm_chat_get_capability 读取完整说明；不要凭记忆编造节点 typeKey、参数或选择器格式。\n' +
+      '整体规划时优先使用预设 data.* 节点处理数据，脚本节点只用于预设节点无法表达的复杂算法、动态循环或复杂字符串处理，或用户明确要求脚本；节点输入的具体格式和约束以能力说明为准。\n' +
       'WebAPI 接口定义必须直接调用工具，禁止调用 dm_chat_plan 生成接口方法：\n' +
       '- 查看已定义接口 → dm_chat_list_webapis\n' +
       '- 查看接口方法完整参数 → dm_chat_get_webapi_method\n' +
@@ -1445,8 +1443,7 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '- 删除指定任务输入参数 → dm_chat_delete_variables（保留其它参数，触发宿主确认）\n' +
       'data.table_define 节点只在用户明确要求“流程运行时动态建表”时使用。' +
       '完整规划会自动按蓝图设计并创建/补齐任务数据表；数据管理工具主要用于用户明确要求管理表结构或局部修改。\n' +
-      '数据表节点（table_write/table_query/table_define）必须写 table 参数：已有表使用 dm_chat_list_tables 返回的 tableId，' +
-      '不要只设置 rows 而漏掉 table，也不要手填表名或伪造 ID。' +
+      '数据表节点使用已有表时，table 参数必须是 dm_chat_list_tables 返回的 tableId，不要伪造 ID；其余参数和约束遵循能力说明。' +
       '按阶段、按需读取流程，像阅读代码一样：先 dm_chat_workflow_outline 看流程大纲；用 dm_chat_search_nodes 找候选节点；' +
       '用 dm_chat_get_node 读单个节点详情；用 dm_chat_get_node_references 查谁引用它/它引用谁；用 dm_chat_get_neighborhood 看局部邻域；' +
       '用 dm_chat_find_nodes_by_param_ref 查字段引用。只有需要整图兼容摘要时才用 dm_chat_read_workflow，不要每轮重复读取整个流程。\n' +
@@ -4423,6 +4420,149 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
     return [
       ...pageTools,
       defineTool({
+        name: 'dm_chat_list_capability_groups',
+        description:
+          'List node capability groups (category/subcategory counts) from the current capability catalog. Use to discover available node categories before searching capabilities.',
+        parameters: {},
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute() {
+          const snapshot = authoring.capabilitySnapshot()
+          return json({
+            ok: true,
+            revision: snapshot.revision,
+            groups: snapshot.groups(),
+            hint: '调用 dm_chat_search_capabilities 按分类或需求搜索节点，再用 dm_chat_get_capability 查看完整参数与约束。',
+          })
+        },
+      }),
+      defineTool({
+        name: 'dm_chat_search_capabilities',
+        description:
+          'Search node capabilities by natural-language need, keyword, category, subcategory, tags or typeKey. Returns compact summaries; call dm_chat_get_capability for full input/output documentation and constraints. Use before adding or updating nodes in dm_chat_patch_workflow.',
+        parameters: {
+          query: {
+            type: 'string',
+            description: 'Natural-language node need or keyword.',
+          },
+          category: {
+            type: 'string',
+            description: 'Optional exact category filter, for example browser.',
+          },
+          subcategory: {
+            type: 'string',
+            description: 'Optional exact subcategory filter, for example inspect.',
+          },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional required tags.',
+          },
+          limit: {
+            type: 'integer',
+            description: 'Maximum matches; default 10, max 50.',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          const snapshot = authoring.capabilitySnapshot()
+          const query: CapabilitySearchQuery = {}
+          if (typeof args.query === 'string' && args.query.trim().length > 0) {
+            query.text = args.query.trim()
+          }
+          if (
+            typeof args.category === 'string' &&
+            args.category.trim().length > 0
+          ) {
+            query.category = args.category.trim()
+          }
+          if (
+            typeof args.subcategory === 'string' &&
+            args.subcategory.trim().length > 0
+          ) {
+            query.subcategory = args.subcategory.trim()
+          }
+          if (Array.isArray(args.tags)) {
+            const tags = args.tags
+              .filter((tag): tag is string => typeof tag === 'string')
+              .map((tag) => tag.trim())
+              .filter((tag) => tag.length > 0)
+            if (tags.length > 0) query.tags = tags
+          }
+          const rawLimit =
+            typeof args.limit === 'number' && Number.isFinite(args.limit)
+              ? Math.trunc(args.limit)
+              : 10
+          query.limit = Math.min(Math.max(rawLimit, 1), 50)
+          const matches = snapshot.search(query)
+          return json({
+            ok: true,
+            revision: snapshot.revision,
+            matches,
+            hint:
+              matches.length > 0
+                ? '对候选节点调用 dm_chat_get_capability 读取完整说明、参数和约束后，再进行流程修改。'
+                : '没有匹配节点；可先调用 dm_chat_list_capability_groups 查看分类，或调整关键词/分类筛选。',
+          })
+        },
+      }),
+      defineTool({
+        name: 'dm_chat_get_capability',
+        description:
+          'Read full documentation for one node capability: summary, when/when not to use, notes, constraints, input/output fields, examples and the exact planner card text. Use after dm_chat_search_capabilities before adding or changing nodes.',
+        parameters: {
+          typeKey: {
+            type: 'string',
+            required: true,
+            description:
+              'Capability typeKey returned by dm_chat_search_capabilities or seen in existing workflow nodes.',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          const snapshot = authoring.capabilitySnapshot()
+          const rawTypeKey =
+            typeof args.typeKey === 'string' ? args.typeKey.trim() : ''
+          if (rawTypeKey.length === 0) {
+            throw new Error('typeKey must not be empty')
+          }
+          const definition = snapshot.definition(rawTypeKey)
+          if (definition === undefined) {
+            throw new Error(`capability "${rawTypeKey}" does not exist`)
+          }
+          const card = new PlannerCapabilityCardPresenter().present(definition)
+          const rendered = new PlannerPromptRenderer(
+            DEFAULT_PLANNER_BUDGET,
+          ).render(card)
+          return json({
+            ok: true,
+            revision: snapshot.revision,
+            capability: {
+              typeKey: card.typeKey,
+              title: card.title,
+              summary: card.summary,
+              whenToUse: card.whenToUse,
+              whenNotToUse: card.whenNotToUse,
+              notes: card.notes,
+              constraints: card.constraints,
+              inputs: card.inputs,
+              outputs: card.outputs,
+              examples: card.examples,
+            },
+            plannerText: rendered.text,
+            hint: '在 dm_chat_patch_workflow 或 dm_chat_plan 中按这些参数、约束和示例配置节点。',
+          })
+        },
+      }),
+      defineTool({
         name: 'dm_chat_list_mcp_servers',
         description:
           'List configured MCP servers and their cached tool names. Use only when the user asks to use an MCP tool.',
@@ -6503,7 +6643,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       defineTool({
         name: 'dm_chat_plan',
         description:
-          'Create a validated workflow plan and, in default auto mode, apply it immediately. Use for new multi-node workflows or complex restructuring. The planner first builds a structural blueprint (workflow roles, data tables, ordered stages) and only loads capabilities needed by each stage. For a new full collection flow, confirm the result table schema with the user first and call dm_chat_set_result_table_schema, and identify the entry page role by capturing/analyzing a local page snapshot and calling dm_chat_save_entry_probe_report; planning is rejected without a confirmed result table schema and entry probe report. For transition/list entry it auto-creates the standard main / transition_collect (过渡页采集) / landing_collect (落地页采集) workflows and transition, result, and collected_marker tables; for direct landing entry it creates main / landing_collect and result / collected_marker only. Before planning, gather focused context with dm_chat_read_workflow/dm_chat_find_related_nodes. Use configured WebAPI methods ONLY when the user explicitly asks to call a configured service/interface (check with dm_chat_list_webapis then; users may add new API providers/methods at any time); do not add API steps for an ordinary website collection merely because a configured method name shares keywords, and never insert an unrequested reference or list API call. Prefer Playwright browser nodes for website collection, api.method only for user-requested configured WebAPI methods, and data.* nodes for ordinary data shaping. Playwright HTTP requests must be preceded by Playwright open. Pass the user request verbatim as goal; put concise findings in analysis and relevant node ids in focusNodeIds. In auto mode do not ask the user to confirm; report applied=true and the resulting revision. Never expand scope beyond the user request.',
+          'Create a validated workflow plan and, in default auto mode, apply it immediately. Use for new multi-node workflows or complex restructuring. The planner first builds a structural blueprint (workflow roles, data tables, ordered stages) and only loads capabilities needed by each stage. For a new full collection flow, confirm the result table schema with the user first and call dm_chat_set_result_table_schema, and identify the entry page role by capturing/analyzing a local page snapshot and calling dm_chat_save_entry_probe_report; planning is rejected without a confirmed result table schema and entry probe report. For transition/list entry it auto-creates the standard main / transition_collect (过渡页采集) / landing_collect (落地页采集) workflows and transition, result, and collected_marker tables; for direct landing entry it creates main / landing_collect and result / collected_marker only. Before planning, gather focused context with dm_chat_read_workflow/dm_chat_find_related_nodes. Use configured WebAPI methods ONLY when the user explicitly asks to call a configured service/interface (check with dm_chat_list_webapis then; users may add new API providers/methods at any time); do not add API steps for an ordinary website collection merely because a configured method name shares keywords, and never insert an unrequested reference or list API call. Prefer Playwright browser nodes for website collection, api.method only for user-requested configured WebAPI methods, and data.* nodes for ordinary data shaping. Follow candidate capability constraints for node preconditions. Pass the user request verbatim as goal; put concise findings in analysis and relevant node ids in focusNodeIds. In auto mode do not ask the user to confirm; report applied=true and the resulting revision. Never expand scope beyond the user request. Follow candidate capability constraints for node preconditions.',
         parameters: {
           goal: {
             type: 'string',
@@ -7736,7 +7876,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
             type: 'array',
             required: true,
             description:
-              'Operations: add_node {typeKey,nodeId?,name?,description?,input?,properties?,inputParams?,output?}; update_node {nodeId,name?,description?,input?,properties?,output?,errorAction?,resumeAction?}; delete_node {nodeId}; set_param {nodeId,path:"input/url",value?|ref?|clear?}; connect {sourceNodeId,targetNodeId,sourceSlotId?,targetSlotId?}; disconnect {connectionId?|sourceNodeId,targetNodeId}; set_workflow_params {inputParams?,outputParams?,removeInputParams?,removeOutputParams?}. Paths use input/<field> or properties/<field>; complex object inputs belong in add_node/update_node input. Playwright selector inputs (selector, drag source/target, snapshot/screenshot target) are arrays of selector strings ordered from preferred to fallback; the first selector that exists in the page wins and later ones are ignored. Node ids may reference nodes added earlier in the same patch.',
+              'Operations: add_node {typeKey,nodeId?,name?,description?,input?,properties?,inputParams?,output?}; update_node {nodeId,name?,description?,input?,properties?,output?,errorAction?,resumeAction?}; delete_node {nodeId}; set_param {nodeId,path:"input/url",value?|ref?|clear?}; connect {sourceNodeId,targetNodeId,sourceSlotId?,targetSlotId?}; disconnect {connectionId?|sourceNodeId,targetNodeId}; set_workflow_params {inputParams?,outputParams?,removeInputParams?,removeOutputParams?}. Paths use input/<field> or properties/<field>; complex object inputs belong in add_node/update_node input. Follow node capability documentation and constraints for input formats and preconditions. Node ids may reference nodes added earlier in the same patch.',
             items: { type: 'object', additionalProperties: true },
           },
         },

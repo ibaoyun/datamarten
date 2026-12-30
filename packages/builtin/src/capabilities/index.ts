@@ -1,5 +1,6 @@
-import type { NodeType } from '@datamarten/core'
+import { CapabilityDefinition, type NodeType } from '@datamarten/core'
 import { applyNodeSubcategories } from '../node_groups.ts'
+import { builtinConstraintsFor } from './constraints.ts'
 import { dataNodes } from './data.ts'
 import { networkNodes } from './network.ts'
 import { flowNodes } from './flow.ts'
@@ -16,7 +17,7 @@ import { mcpNodes } from './mcp.ts'
 
 /** Anything that can register a capability definition. */
 export interface NodeTypeRegistrar {
-  register(type: NodeType): void
+  register(type: NodeType | CapabilityDefinition): void
 }
 
 const DECLARED_BUILTIN_NODE_TYPES: NodeType[] = [
@@ -40,9 +41,17 @@ export const BUILTIN_NODE_TYPES: NodeType[] = applyNodeSubcategories(
   DECLARED_BUILTIN_NODE_TYPES,
 )
 
+/** Built-in definitions with structured documentation and node-local constraints. */
+export const BUILTIN_CAPABILITY_DEFINITIONS: readonly CapabilityDefinition[] =
+  BUILTIN_NODE_TYPES.map((type) =>
+    CapabilityDefinition.fromNodeType(type, {
+      constraints: builtinConstraintsFor(type),
+    }),
+  )
+
 /** Register every built-in capability. */
 export function registerBuiltinNodes(registrar: NodeTypeRegistrar): void {
-  for (const type of BUILTIN_NODE_TYPES) {
-    registrar.register(type)
+  for (const definition of BUILTIN_CAPABILITY_DEFINITIONS) {
+    registrar.register(definition)
   }
 }

@@ -40,6 +40,7 @@ import {
   probeExpectsLandingOnly,
   type EntryProbeReport,
 } from './entry_probe.ts'
+import { AuthoringPolicy } from './authoring_policy.ts'
 
 export * from './schema.ts'
 export * from './plan_commands.ts'
@@ -384,7 +385,7 @@ export function buildPlannerPrompt(
     '- When Current workflow role is set, plan only blueprint stages whose workflowRole matches that role. Do not copy other workflows\' stages into this workflow; use workflow.run with the target workflowId for subflow stages.',
     '- Mandatory constraints in the Planning brief are non-negotiable. If mustUseWebApi is listed, the plan MUST include an api.method step whose input.method is that exact method id, and must never replace it with http.request or browser.playwright.request.',
     '- If mustUsePlaywright is listed, the collection/browser stage MUST use browser.playwright.* nodes; plain http.request cannot replace website collection or browser-session work.',
-    '- Every browser.playwright.request step MUST have a preceding browser.playwright.open step in the same workflow (upstream through dependsOn or connections, or an existing connected open node). Never plan browser.playwright.request as the first Playwright step; open the page/session first.',
+    AuthoringPolicy.candidateGuidance(),
     ...(options.blueprint !== undefined
       ? [
           '- Use the blueprint tables: when a step reads or writes a table, set its table input to the corresponding existingTableId from Task tables. For stages bound with tableName/tableId, map to the actual table id in Task tables. Never invent a table id.',
@@ -477,17 +478,7 @@ export function buildPlannerPrompt(
     '- data.var operation is read or write; variableName is the unique task',
     '  input parameter name (prefer names from Task input parameters; write',
     '  creates missing ones); provide value only when writing.',
-    '- data.table_write / data.table_query / data.table_define "table" must use',
-    '  a table id from Task tables when the table already exists. Never invent a',
-    '  table id or leave table empty. If no table exists, create it first.',
-    '  Rows must reference the source array or object, and keyFields must use',
-    '  target field names. data.table_write rows accepts a record array or a',
-    '  single record object (automatically written as one row).',
-    '  data.table_write autoAddFields defaults true: missing row fields',
-    '  are added to the existing schema while preserving existing fields; set',
-    '  autoAddFields=false to reject fields not present in the schema.',
-    '  data.table_delete removes the whole table; data.table_clear only',
-    '  removes rows and keeps the schema.',
+    ...AuthoringPolicy.tableIdRules(),
     '- When the Workflow blueprint declares a confirmed table schema (especially',
     '  the result table), write only its declared fields and do not invent, rename',
     '  or drop fields. Prefer data.table_write autoAddFields=false (other than',
@@ -541,25 +532,8 @@ export function buildPlannerPrompt(
     '  with http.request or browser.playwright.request. Use raw',
     '  http.request/browser.playwright.request only for arbitrary website APIs',
     '  that have no configured WebAPI method.',
-    '- Website collection defaults to Playwright browser nodes: use',
-    '  browser.playwright.open/goto/wait/click/fill/scroll/select and read pages',
-    '  via browser.playwright.get_element_html/get_attribute/get_page_info/snapshot/eval.',
-    '  To read page or element HTML, use browser.playwright.get_element_html',
-    '  (omit selector or use ["html"]/["body"] for the whole page, outer=true for',
-    '  the <html> wrapper); never use script.run to fetch or assemble page HTML.',
-    '  When an API needs browser cookies, session, or rendered-page context, prefer',
-    '  browser.playwright.request. Use plain http.request only for a confirmed',
-    '  simple stateless API that needs no browser session, cookies, JS rendering,',
-    '  or anti-bot/browser fingerprint. Do not default to http.request over',
-    '  Playwright for website collection.',
-    '- Playwright selector inputs (selector, drag source/target, snapshot/screenshot target) are selector arrays. Provide an array of CSS/XPath selector strings ordered from preferred to fallback, for example ["#main .item", ".item-list > li"]; do not concatenate multiple selectors into one string. The runtime uses the first selector that exists in the page and ignores later ones. Each item may be a literal selector or a $nodeId/fieldPath reference.',
-    '- Use data.* preset nodes for ordinary data shaping instead of script.run:',
-    '  data.object_make/object_merge/object_destruct/construct for objects,',
-    '  data.json_parse/json_stringify for JSON, data.type_convert,',
-    '  data.first_not_null, data.operation, data.array_info, data.var, and',
-    '  data.table_* for tables. Compose these focused nodes; use script.run only',
-    '  when they cannot express the required complex transformation/loop/string',
-    '  logic or the user explicitly asks for a script.',
+    ...AuthoringPolicy.websiteCollectionRules(),
+    ...AuthoringPolicy.dataNodeRules(),
     '- Use only typeKey values from the candidate list.',
     '- For a new node, use action "add" (or omit action) and no nodeId.',
     '- When the goal changes an existing node, use action "update" with that',
@@ -905,6 +879,10 @@ export async function planWorkflow(
   const requirementIssues = validatePlanRequirements(expanded, {
     brief: scopedBrief,
     blueprint,
+    snapshot:
+      options.catalog instanceof CapabilitySnapshot
+        ? options.catalog
+        : options.catalog.snapshot(),
     ...(options.workflow !== undefined ? { workflow: options.workflow } : {}),
     ...(options.blueprintWorkflowRole !== undefined
       ? { workflowRole: options.blueprintWorkflowRole }

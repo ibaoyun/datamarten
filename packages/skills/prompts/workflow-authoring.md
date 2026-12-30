@@ -40,17 +40,11 @@ the transactional editing tools as the only write path.
 
 - Prefer preset atomic nodes. For website collection, default to Playwright
   browser nodes (`browser.playwright.*`); use plain `http.request` only for
-  simple stateless APIs. A Playwright HTTP request (`browser.playwright.request`)
-  must be preceded by Playwright open in the same workflow.
-- Playwright selector inputs (`selector`, drag `source`/`target`, and
-  snapshot/screenshot `target`) are arrays of CSS/XPath selector strings ordered
-  from preferred to fallback. The runtime uses the first selector that exists
-  in the page and ignores later ones; do not concatenate multiple selectors
-  into one string. Items may be `$nodeId/path` references.
-- Read page or element HTML with `browser.playwright.get_element_html`:
-  leave `selector` empty or use `["html"]`/`["body"]` for the whole page
-  (`outer: true` to include `<html>` tags), or provide element selector arrays.
-  Do not use `script.run` or `eval` to fetch or assemble page HTML.
+  confirmed simple stateless APIs. Follow each node's capability documentation,
+  parameters and constraints (including required preceding nodes and selector
+  array formats) instead of memorizing node-specific details here.
+- Use capability lookup/read tools when available to inspect a node's full
+  description, inputs/outputs and constraints before adding or changing it.
 - Task memory entries injected into the prompt are user-confirmed rules; follow
   them unless the current user request explicitly overrides them.
 - Configured WebAPI methods are optional resources, not default steps. Use
@@ -60,8 +54,8 @@ the transactional editing tools as the only write path.
   from task/page/analysis text. When the user explicitly names a configured
   service/API, that binding is mandatory; never substitute another network node
   for it.
-- Use `data.*` nodes for ordinary object/JSON/type/fallback/math/table shaping
-  before falling back to `script.run`.
+- Use preset `data.*` nodes for ordinary object/JSON/type/fallback/math/table
+  shaping before falling back to `script.run`.
 - Use `script.run` as the fallback only when existing preset nodes cannot
   satisfy the requirement, and `agent.run` for open-ended steps.
 - Never create or modify custom components unless the user explicitly asks.

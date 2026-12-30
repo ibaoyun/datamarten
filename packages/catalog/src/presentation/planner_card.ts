@@ -4,6 +4,7 @@ import type {
   NodeExample,
   ParamValueType,
 } from '@datamarten/core'
+import { CapabilityConstraintPresenter } from './constraints.ts'
 
 export interface PlannerFieldCard {
   readonly name: string
@@ -89,6 +90,8 @@ export interface RenderedPlannerCapabilityCard {
 
 /** Project a capability definition into the planner-facing card model. */
 export class PlannerCapabilityCardPresenter {
+  private readonly constraintPresenter = new CapabilityConstraintPresenter()
+
   present(definition: CapabilityDefinition): PlannerCapabilityCard {
     return {
       typeKey: definition.typeKey,
@@ -97,8 +100,8 @@ export class PlannerCapabilityCardPresenter {
       whenToUse: definition.guidance.whenToUse,
       whenNotToUse: definition.guidance.whenNotToUse,
       notes: definition.guidance.notes,
-      constraints: definition.constraints.map(
-        (constraint) => constraint.description,
+      constraints: definition.constraints.map((constraint) =>
+        this.constraintPresenter.render(constraint),
       ),
       inputs: toFieldCards(definition.inputSchema.fields),
       outputs: toFieldCards(definition.outputSchema.fields),
