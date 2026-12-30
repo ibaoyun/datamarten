@@ -802,6 +802,8 @@ async function createHostRuntime(
   const featureChat = new HarnessFeatureChat(ctx, {
     library: featureLibrary,
     dataDir,
+    browserSessionManager,
+    pwProfilesDir,
   })
   ctx.effect(() => () => {
     void featureChat.dispose()

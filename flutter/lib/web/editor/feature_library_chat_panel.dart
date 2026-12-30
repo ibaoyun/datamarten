@@ -482,8 +482,8 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
                             const Padding(
                               padding: EdgeInsets.symmetric(vertical: 24),
                               child: Text(
-                                '描述你想如何管理特征库。\n'
-                                '例如：“查看 example.com 的特征并修正列表选择器”。',
+                                '描述你想如何管理特征库，或直接发送 URL 让 AI 抽取页面特征。\n'
+                                '例如：“分析 https://example.com/notices 并保存列表页特征”。',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: 11,
@@ -679,7 +679,7 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
               textInputAction: TextInputAction.send,
               style: const TextStyle(fontSize: 12),
               decoration: const InputDecoration(
-                hintText: '描述如何管理特征库（例如：查看 example.com 的特征）',
+                hintText: '描述如何管理特征库，或发送 URL 抽取特征…',
                 hintStyle: TextStyle(fontSize: 11, color: Colors.white38),
                 isDense: true,
                 border: InputBorder.none,
