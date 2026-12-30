@@ -3,6 +3,8 @@
  * The standalone adapter exposes routes; Harness supplies the agent runtime.
  */
 
+import type { AuthoringChatFileAccess } from './authoring_chat.ts'
+
 export interface FeatureChatEvent {
   seq: number
   type: string
@@ -33,5 +35,12 @@ export interface FeatureChatBridge {
     sessionId: string,
     selection: FeatureChatModelSelection,
   ): Promise<FeatureChatModelSelection>
+  /** Current local-file permission for one feature chat session. */
+  fileAccess?(sessionId: string): Promise<AuthoringChatFileAccess>
+  /** Replace the session's local-file permission (`read` or `full`). */
+  setFileAccess?(
+    sessionId: string,
+    access: AuthoringChatFileAccess,
+  ): Promise<AuthoringChatFileAccess>
   close(sessionId: string): Promise<void>
 }

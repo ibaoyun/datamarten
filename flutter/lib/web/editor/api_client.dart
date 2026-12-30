@@ -1844,6 +1844,34 @@ class DataMartenApi {
     return Map<String, dynamic>.from(data['selection'] as Map);
   }
 
+  Future<Map<String, dynamic>> getFeatureChatFileAccess(
+    String sessionId,
+  ) async {
+    final data = await _send(
+      'GET',
+      '/v1/features/chat/sessions/${Uri.encodeComponent(sessionId)}/file-access',
+    );
+    final access = data['fileAccess'];
+    return access is Map
+        ? Map<String, dynamic>.from(access)
+        : <String, dynamic>{'mode': 'read'};
+  }
+
+  Future<Map<String, dynamic>> setFeatureChatFileAccess(
+    String sessionId, {
+    required String mode,
+  }) async {
+    final data = await _send(
+      'POST',
+      '/v1/features/chat/sessions/${Uri.encodeComponent(sessionId)}/file-access',
+      body: <String, dynamic>{'mode': mode},
+    );
+    final access = data['fileAccess'];
+    return access is Map
+        ? Map<String, dynamic>.from(access)
+        : <String, dynamic>{'mode': 'read'};
+  }
+
   Future<List<Map<String, dynamic>>> pollFeatureChat(
     String sessionId, {
     required int after,

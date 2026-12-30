@@ -157,6 +157,10 @@ describe('Harness feature library chat', () => {
     const chat = new HarnessFeatureChat(ctx, { library, dataDir })
     cleanups.push(() => chat.dispose())
     const info = await chat.create()
+    expect(await chat.fileAccess(info.sessionId)).toEqual({ mode: 'read' })
+    expect(
+      await chat.setFileAccess(info.sessionId, { mode: 'full' }),
+    ).toEqual({ mode: 'full' })
     await chat.send(info.sessionId, '保存一个网站特征')
     const events = await waitIdle(chat, info.sessionId)
     const saveResult = events.find(

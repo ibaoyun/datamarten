@@ -270,6 +270,32 @@ async function routeFeatureChatApi(
     }
     if (
       parts.length === 6 &&
+      parts[5] === 'file-access' &&
+      (method === 'GET' || method === 'POST')
+    ) {
+      if (method === 'GET') {
+        const access =
+          bridge.fileAccess == null
+            ? ({ mode: 'read' } as const)
+            : await bridge.fileAccess(sessionId)
+        sendJson(response, 200, { ok: true, fileAccess: access })
+        return
+      }
+      const setter = bridge.setFileAccess
+      if (setter == null) {
+        throw new HttpError(
+          501,
+          'local file access is not supported by this adapter',
+        )
+      }
+      const body = asRecord(await readJson(request))
+      const mode = body['mode'] === 'full' ? 'full' : 'read'
+      const access = await setter.call(bridge, sessionId, { mode })
+      sendJson(response, 200, { ok: true, fileAccess: access })
+      return
+    }
+    if (
+      parts.length === 6 &&
       parts[5] === 'model' &&
       (method === 'GET' || method === 'POST')
     ) {

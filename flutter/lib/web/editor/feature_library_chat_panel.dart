@@ -54,6 +54,7 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
   bool _sending = false;
   bool _stopping = false;
   String _statusText = 'AI 正在处理…';
+  String _fileAccessMode = 'read';
   String? _error;
   List<ModelOptionModel> _models = const [];
   Map<String, dynamic>? _selection;
@@ -86,6 +87,7 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
       });
       _beginPolling();
       await _loadModelState(sessionId);
+      await _loadFileAccessState(sessionId);
     } on ApiException catch (error) {
       if (mounted) {
         setState(() {
@@ -147,6 +149,10 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
 
   void _applyEvent(Map<String, dynamic> event) {
     final type = event['type'];
+    if (type == 'file_access') {
+      _applyFileAccess(event['fileAccess']);
+      return;
+    }
     if (type == 'message') {
       final role = event['role']?.toString() ?? 'assistant';
       final text = event['text']?.toString() ?? '';
@@ -217,6 +223,51 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
         curve: Curves.easeOut,
       );
     });
+  }
+
+  void _applyFileAccess(Object? raw) {
+    if (raw is! Map) {
+      _fileAccessMode = 'read';
+      return;
+    }
+    _fileAccessMode = raw['mode']?.toString() == 'full' ? 'full' : 'read';
+  }
+
+  Future<void> _loadFileAccessState(String sessionId) async {
+    try {
+      final access = await widget.api.getFeatureChatFileAccess(sessionId);
+      if (!mounted || _sessionId != sessionId) return;
+      setState(() => _applyFileAccess(access));
+    } catch (_) {
+      // File access defaults to whole-computer read when unavailable.
+    }
+  }
+
+  String get _fileAccessShortLabel =>
+      _fileAccessMode == 'full' ? '完全控制' : '只读';
+
+  String get _fileAccessTooltip {
+    if (_fileAccessMode == 'full') {
+      return '本地文件权限：完全控制（可读取、创建、修改、删除本机文件，DataMarten 内部数据与 Harness 会话目录除外）';
+    }
+    return '本地文件权限：本机所有文件（只读，默认）';
+  }
+
+  Future<void> _pickFileAccess() async {
+    final sessionId = _sessionId;
+    if (sessionId == null || _starting) return;
+    final updated = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => _FileAccessDialog(
+        initialMode: _fileAccessMode,
+        onSave: (mode) => widget.api.setFeatureChatFileAccess(
+          sessionId,
+          mode: mode,
+        ),
+      ),
+    );
+    if (updated == null || !mounted) return;
+    setState(() => _applyFileAccess(updated));
   }
 
   Future<void> _loadModelState(String sessionId) async {
@@ -346,6 +397,7 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
       _stopping = false;
       _error = null;
       _statusText = 'AI 正在处理…';
+      _fileAccessMode = 'read';
       _starting = true;
     });
     try {
@@ -357,6 +409,7 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
       });
       _beginPolling();
       await _loadModelState(sessionId);
+      await _loadFileAccessState(sessionId);
     } on ApiException catch (error) {
       if (mounted) {
         setState(() {
@@ -636,32 +689,49 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
             const SizedBox(height: 4),
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0x263FB950),
+                Tooltip(
+                  message: _fileAccessTooltip,
+                  child: InkWell(
+                    onTap: _starting || _sessionId == null
+                        ? null
+                        : _pickFileAccess,
                     borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.menu_book_outlined,
-                        size: 11,
-                        color: Color(0xFF7EE787),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
                       ),
-                      SizedBox(width: 3),
-                      Text(
-                        '仅特征库',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: Color(0xFF7EE787),
-                        ),
+                      decoration: BoxDecoration(
+                        color: _fileAccessMode == 'full'
+                            ? const Color(0x26E3B341)
+                            : const Color(0x263FB950),
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                    ],
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _fileAccessMode == 'full'
+                                ? Icons.folder_special_outlined
+                                : Icons.folder_shared_outlined,
+                            size: 11,
+                            color: _fileAccessMode == 'full'
+                                ? const Color(0xFFE3B341)
+                                : const Color(0xFF7EE787),
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            '文件：$_fileAccessShortLabel',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: _fileAccessMode == 'full'
+                                  ? const Color(0xFFE3B341)
+                                  : const Color(0xFF7EE787),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
                 const Spacer(),
@@ -744,6 +814,156 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _FileAccessDialog extends StatefulWidget {
+  const _FileAccessDialog({
+    required this.initialMode,
+    required this.onSave,
+  });
+
+  final String initialMode;
+  final Future<Map<String, dynamic>> Function(String mode) onSave;
+
+  @override
+  State<_FileAccessDialog> createState() => _FileAccessDialogState();
+}
+
+class _FileAccessDialogState extends State<_FileAccessDialog> {
+  late String _mode;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _mode = widget.initialMode == 'full' ? 'full' : 'read';
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final updated = await widget.onSave(_mode);
+      if (!mounted) return;
+      Navigator.of(context).pop(updated);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = error is ApiException ? error.message : error.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('本地文件权限'),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                '控制 AI 在本对话中对本地文件的访问权限。',
+                style: TextStyle(fontSize: 11, height: 1.5),
+              ),
+              const SizedBox(height: 8),
+              RadioListTile<String>(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: 'read',
+                groupValue: _mode,
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _mode = value ?? 'read'),
+                title: const Row(
+                  children: [
+                    Text(
+                      '本机所有文件（只读）',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    SizedBox(width: 6),
+                    Text(
+                      '默认',
+                      style: TextStyle(fontSize: 10, color: Color(0xFF7EE787)),
+                    ),
+                  ],
+                ),
+                subtitle: const Text(
+                  'AI 可读取本机任意文本文件，不能修改、删除或执行文件。',
+                  style: TextStyle(fontSize: 10),
+                ),
+              ),
+              RadioListTile<String>(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: 'full',
+                groupValue: _mode,
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _mode = value ?? 'full'),
+                title: const Text(
+                  '完全控制',
+                  style: TextStyle(fontSize: 12, color: Color(0xFFE3B341)),
+                ),
+                subtitle: const Text(
+                  '允许 AI 创建、修改和删除本机文件。请仅在信任当前任务并确有必要时开启。',
+                  style: TextStyle(fontSize: 10),
+                ),
+              ),
+              if (_mode == 'full')
+                Container(
+                  margin: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0x1AE3B341),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    '完全控制模式下，AI 可以写入或删除与任务相关的本地文件；DataMarten 内部数据目录和 Harness 会话目录始终受保护。',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: Color(0xFFE3B341),
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              if (_error != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _error!,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFFF85149),
+                  ),
+                ),
+              ],
+              if (_saving) ...[
+                const SizedBox(height: 8),
+                const LinearProgressIndicator(minHeight: 2),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: const Text('保存'),
+        ),
+      ],
     );
   }
 }

@@ -7,12 +7,14 @@
 
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type {
+  AuthoringChatFileAccess,
   FeatureChatBridge,
   FeatureChatEvent,
   FeatureChatModelSelection,
@@ -23,6 +25,25 @@ import {
   type FeatureLibraryService,
 } from '@datamarten/feature-library'
 import { AllowListedToolRegistry } from './authoring_chat.ts'
+import {
+  createLocalDirectory,
+  defaultFileAccess,
+  deleteLocalPath,
+  editLocalFile,
+  listLocalFiles,
+  LOCAL_FILE_CREATE_DIRECTORY_TOOL_NAME,
+  LOCAL_FILE_DELETE_TOOL_NAME,
+  LOCAL_FILE_EDIT_TOOL_NAME,
+  LOCAL_FILE_LIST_TOOL_NAME,
+  LOCAL_FILE_MUTATION_TOOL_NAMES,
+  LOCAL_FILE_READ_TOOL_NAME,
+  LOCAL_FILE_SEARCH_TOOL_NAME,
+  LOCAL_FILE_WRITE_TOOL_NAME,
+  normalizeFileAccess,
+  readLocalFile,
+  searchLocalFiles,
+  writeLocalFile,
+} from './local_file_access.ts'
 
 export interface HarnessFeatureChatOptions {
   library: FeatureLibraryService
@@ -40,6 +61,7 @@ interface FeatureChatSession {
   seq: number
   updatedAt: number
   selection?: FeatureChatModelSelection
+  fileAccess: AuthoringChatFileAccess
   handle?: AgentHandle
   disposeEvents?: () => void
   disposeError?: () => void
@@ -52,9 +74,10 @@ const MAX_EVENTS = 300
 const MAX_DISPLAY_CHARS = 8_000
 
 const FEATURE_CHAT_SYSTEM_PROMPT =
-  '你是 DataMarten 特征库管理助手。你只负责维护全局特征库，不修改任务或流程、不读写本地文件、不执行 SQLite SQL。\n' +
+  '你是 DataMarten 特征库管理助手。你只负责维护全局特征库，不修改任务或流程、不执行 SQLite SQL。\n' +
   '特征库是给 AI 使用的网站经验知识库：每个特征由唯一 featureKey 定位，content 是一个 AI 可读的 JSON 对象，数据库不限制具体字段。\n' +
-  '可用工具：dm_feature_lookup_features（按 URL 查询特征提示）、dm_feature_list_features、dm_feature_get_feature、dm_feature_save_feature、dm_feature_delete_feature。\n' +
+  '可用工具：dm_feature_lookup_features（按 URL 查询特征提示）、dm_feature_list_features、dm_feature_get_feature、dm_feature_save_feature、dm_feature_delete_feature；本地文件工具：dm_chat_list_local_files、dm_chat_search_local_files、dm_chat_read_local_file、dm_chat_write_local_file、dm_chat_edit_local_file、dm_chat_create_local_directory、dm_chat_delete_local_path。\n' +
+  '本地文件权限默认是本机所有文件只读；只有用户把“文件权限”切换为完全控制后，才能创建、修改或删除本地文件。DataMarten 内部数据目录和 Harness 会话目录始终受保护。\n' +
   '规则：\n' +
   '1. 修改前先用查询/读取工具确认目标特征。\n' +
   '2. dm_feature_save_feature 默认按 featureKey 合并 content：对象递归合并、数组去重合并、保留未知字段，不要提交整条无关覆盖。只有用户明确确认目标页面已彻底改版时，才传 replace=true 整体替换 content。\n' +
@@ -132,6 +155,7 @@ export class HarnessFeatureChat implements FeatureChatBridge {
       listeners: new Set<(event: FeatureChatEvent) => void>(),
       seq: 0,
       updatedAt: Date.now(),
+      fileAccess: defaultFileAccess(),
     }
     this.sessions.set(sessionId, session)
     this.pruneSessions()
@@ -259,6 +283,37 @@ export class HarnessFeatureChat implements FeatureChatBridge {
     }
     this.scheduleSave()
     return session.selection
+  }
+
+  async fileAccess(sessionId: string): Promise<AuthoringChatFileAccess> {
+    await this.ensureLoaded()
+    const session = this.requireSession(sessionId)
+    return { ...session.fileAccess }
+  }
+
+  async setFileAccess(
+    sessionId: string,
+    access: AuthoringChatFileAccess,
+  ): Promise<AuthoringChatFileAccess> {
+    await this.ensureLoaded()
+    const session = this.requireSession(sessionId)
+    const validated = normalizeFileAccess(access)
+    session.fileAccess = validated
+    this.emit(session, {
+      type: 'file_access',
+      fileAccess: { ...validated },
+    })
+    this.scheduleSave()
+    return { ...validated }
+  }
+
+  private protectedLocalRoots(): string[] {
+    const roots: string[] = []
+    if (this.dataDir !== undefined) {
+      roots.push(resolve(this.dataDir))
+    }
+    roots.push(resolve(homedir(), '.datamarten'), resolve(homedir(), '.dsh'))
+    return roots
   }
 
   async close(sessionId: string): Promise<void> {
@@ -519,6 +574,263 @@ export class HarnessFeatureChat implements FeatureChatBridge {
           })
         },
       }),
+      ...this.createLocalFileTools(session),
+    ]
+  }
+
+  private createLocalFileTools(session: FeatureChatSession): ToolDefinition[] {
+    const chat = this
+    return [
+      defineTool({
+        name: LOCAL_FILE_LIST_TOOL_NAME,
+        description:
+          'List files and folders on the local machine. Read-only and available in the default read permission. Relative paths resolve from the user home directory; omit path to list the home directory. Internal DataMarten and Harness data paths are hidden.',
+        parameters: {
+          path: {
+            type: 'string',
+            description:
+              'Folder path to list: absolute, or relative to the user home directory. Omit to list the home directory.',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return JSON.stringify(
+            await listLocalFiles(
+              session.fileAccess,
+              typeof args.path === 'string' ? args.path : undefined,
+              chat.protectedLocalRoots(),
+            ),
+          )
+        },
+      }),
+      defineTool({
+        name: LOCAL_FILE_SEARCH_TOOL_NAME,
+        description:
+          'Search local file names and UTF-8 text content on the local machine. Read-only and available in the default read permission. Skips symlinks and common build/dependency folders; returns file paths and matching lines. Relative paths resolve from the user home directory.',
+        parameters: {
+          query: {
+            type: 'string',
+            required: true,
+            description: 'Case-insensitive text to match in file names and content.',
+          },
+          path: {
+            type: 'string',
+            description:
+              'Folder or file to search: absolute, or relative to the user home directory. Omit to search the home directory.',
+          },
+          maxResults: {
+            type: 'integer',
+            description: 'Maximum matches to return; defaults to 50, capped at 100.',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return JSON.stringify(
+            await searchLocalFiles(
+              session.fileAccess,
+              typeof args.path === 'string' ? args.path : undefined,
+              typeof args.query === 'string' ? args.query : '',
+              typeof args.maxResults === 'number' ? args.maxResults : undefined,
+              chat.protectedLocalRoots(),
+            ),
+          )
+        },
+      }),
+      defineTool({
+        name: LOCAL_FILE_READ_TOOL_NAME,
+        description:
+          'Read a local UTF-8 text file (or UTF-16 with BOM). Read-only and available in the default read permission; returns line-numbered content, pagination metadata, and nextOffset when more lines remain. Relative paths resolve from the user home directory. Files over 2 MB and binary files are rejected.',
+        parameters: {
+          file_path: {
+            type: 'string',
+            required: true,
+            description:
+              'Text file path to read: absolute, or relative to the user home directory.',
+          },
+          offset: {
+            type: 'integer',
+            description: '1-based start line; defaults to 1.',
+          },
+          limit: {
+            type: 'integer',
+            description:
+              'Number of lines to read; defaults to 200, capped at 500.',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return JSON.stringify(
+            await readLocalFile(
+              session.fileAccess,
+              typeof args.file_path === 'string' ? args.file_path : undefined,
+              args.offset,
+              args.limit,
+              chat.protectedLocalRoots(),
+            ),
+          )
+        },
+      }),
+      defineTool({
+        name: LOCAL_FILE_WRITE_TOOL_NAME,
+        description:
+          'Create or replace a local UTF-8 text file. Requires the user to switch local file permission to full control (完全控制). Parent directories are created by default. Use dm_chat_edit_local_file for targeted edits; relative paths resolve from the user home directory.',
+        parameters: {
+          file_path: {
+            type: 'string',
+            required: true,
+            description:
+              'Target file path: absolute, or relative to the user home directory.',
+          },
+          content: {
+            type: 'string',
+            required: true,
+            description: 'Complete UTF-8 text content to write.',
+          },
+          append: {
+            type: 'boolean',
+            description:
+              'Append to the file instead of replacing it; defaults to false.',
+          },
+          createParents: {
+            type: 'boolean',
+            description:
+              'Create missing parent directories; defaults to true.',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return JSON.stringify(
+            await writeLocalFile(
+              session.fileAccess,
+              typeof args.file_path === 'string' ? args.file_path : undefined,
+              args.content,
+              args.append,
+              args.createParents,
+              chat.protectedLocalRoots(),
+            ),
+          )
+        },
+      }),
+      defineTool({
+        name: LOCAL_FILE_EDIT_TOOL_NAME,
+        description:
+          'Edit a local text file by replacing a literal substring. Requires the user to switch local file permission to full control (完全控制). The old text must be unique unless replace_all is true. Relative paths resolve from the user home directory.',
+        parameters: {
+          file_path: {
+            type: 'string',
+            required: true,
+            description:
+              'Text file path to edit: absolute, or relative to the user home directory.',
+          },
+          old_string: {
+            type: 'string',
+            required: true,
+            description: 'Exact existing text to replace.',
+          },
+          new_string: {
+            type: 'string',
+            required: true,
+            description: 'Replacement text.',
+          },
+          replace_all: {
+            type: 'boolean',
+            description:
+              'Replace every occurrence; defaults to false (unique match required).',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return JSON.stringify(
+            await editLocalFile(
+              session.fileAccess,
+              typeof args.file_path === 'string' ? args.file_path : undefined,
+              args.old_string,
+              args.new_string,
+              args.replace_all,
+              chat.protectedLocalRoots(),
+            ),
+          )
+        },
+      }),
+      defineTool({
+        name: LOCAL_FILE_CREATE_DIRECTORY_TOOL_NAME,
+        description:
+          'Create a local directory. Requires the user to switch local file permission to full control (完全控制). Missing parents are created by default. Relative paths resolve from the user home directory.',
+        parameters: {
+          path: {
+            type: 'string',
+            required: true,
+            description:
+              'Directory path to create: absolute, or relative to the user home directory.',
+          },
+          createParents: {
+            type: 'boolean',
+            description:
+              'Create missing parent directories; defaults to true.',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return JSON.stringify(
+            await createLocalDirectory(
+              session.fileAccess,
+              typeof args.path === 'string' ? args.path : undefined,
+              args.createParents,
+              chat.protectedLocalRoots(),
+            ),
+          )
+        },
+      }),
+      defineTool({
+        name: LOCAL_FILE_DELETE_TOOL_NAME,
+        description:
+          'Delete a local file or directory. Requires the user to switch local file permission to full control (完全控制). Irreversible. Deleting a non-empty directory requires recursive=true. Relative paths resolve from the user home directory.',
+        parameters: {
+          path: {
+            type: 'string',
+            required: true,
+            description:
+              'File or directory path to delete: absolute, or relative to the user home directory.',
+          },
+          recursive: {
+            type: 'boolean',
+            description:
+              'Recursively delete a non-empty directory; defaults to false.',
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return JSON.stringify(
+            await deleteLocalPath(
+              session.fileAccess,
+              typeof args.path === 'string' ? args.path : undefined,
+              args.recursive,
+              chat.protectedLocalRoots(),
+            ),
+          )
+        },
+      }),
     ]
   }
 
@@ -586,11 +898,21 @@ export class HarnessFeatureChat implements FeatureChatBridge {
         'tools/pre-execute',
         (exec) => {
           if (names.has(exec.name)) {
+            if (
+              LOCAL_FILE_MUTATION_TOOL_NAMES.has(exec.name) &&
+              session.fileAccess.mode !== 'full'
+            ) {
+              return Promise.resolve({
+                kind: 'deny' as const,
+                reason:
+                  '当前本地文件权限为只读（默认）。需要创建、修改或删除文件时，请提示用户在“文件权限”中切换为完全控制。',
+              })
+            }
             return Promise.resolve({ kind: 'allow' as const })
           }
           return Promise.resolve({
             kind: 'deny' as const,
-            reason: '特征库管理只允许使用 dm_feature_* 工具。',
+            reason: '特征库管理只允许使用特征库工具和本地文件工具。',
           })
         },
         { prepend: true },
@@ -695,6 +1017,7 @@ export class HarnessFeatureChat implements FeatureChatBridge {
             seq?: unknown
             updatedAt?: unknown
             selection?: unknown
+            fileAccess?: unknown
           }>
         }
         for (const record of raw.sessions ?? []) {
@@ -720,6 +1043,7 @@ export class HarnessFeatureChat implements FeatureChatBridge {
               typeof record.updatedAt === 'number'
                 ? record.updatedAt
                 : Date.now(),
+            fileAccess: normalizeFileAccess(record.fileAccess),
             ...(selection !== undefined ? { selection } : {}),
           })
         }
@@ -753,6 +1077,7 @@ export class HarnessFeatureChat implements FeatureChatBridge {
       events: session.events,
       seq: session.seq,
       updatedAt: session.updatedAt,
+      fileAccess: session.fileAccess,
       ...(session.selection !== undefined
         ? { selection: session.selection }
         : {}),
