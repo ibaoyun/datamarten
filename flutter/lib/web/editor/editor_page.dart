@@ -13,6 +13,7 @@ import 'package:uuid/uuid.dart';
 
 import 'api_client.dart';
 import 'component_manager_dialog.dart';
+import 'feature_library_dialog.dart';
 import 'authoring_chat_panel.dart';
 import 'canvas.dart';
 import 'editor_ui_sync.dart';
@@ -1198,6 +1199,15 @@ class _EditorPageState extends State<EditorPage> {
     );
     if (!mounted) return;
     await _refreshCapabilities();
+  }
+
+  Future<void> _showFeatureLibrary() async {
+    final api = _api;
+    if (api == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => FeatureLibraryDialog(api: api),
+    );
   }
 
   Future<void> _showGlobalTaskSettings() async {
@@ -5000,6 +5010,7 @@ class _EditorPageState extends State<EditorPage> {
           onWebApiManager: _showWebApiManager,
           onMcpManager: _showMcpManager,
           onComponentManager: _showComponentManager,
+          onFeatureLibrary: _showFeatureLibrary,
           onCreate: _addTask,
           onImport: _importTask,
           onOpen: _openTask,
@@ -6897,6 +6908,14 @@ class _EditorPageState extends State<EditorPage> {
                               size: 18,
                             ),
                           ),
+                          IconButton(
+                            tooltip: '特征库',
+                            onPressed: _api == null ? null : _showFeatureLibrary,
+                            icon: const Icon(
+                              Icons.menu_book_outlined,
+                              size: 18,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -6948,6 +6967,8 @@ class _EditorPageState extends State<EditorPage> {
                               _showMcpManager();
                             case 'components':
                               _showComponentManager();
+                            case 'features':
+                              _showFeatureLibrary();
                           }
                         },
                         itemBuilder: (context) => <PopupMenuEntry<String>>[
@@ -7010,6 +7031,10 @@ class _EditorPageState extends State<EditorPage> {
                           const PopupMenuItem(
                             value: 'components',
                             child: Text('组件管理'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'features',
+                            child: Text('特征库'),
                           ),
                         ],
                       ),

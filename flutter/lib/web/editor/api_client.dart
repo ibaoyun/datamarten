@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:web/web.dart' as web;
@@ -1674,6 +1675,196 @@ class DataMartenApi {
       ),
       revision: data['revision'] is num ? (data['revision'] as num).toInt() : 0,
       inverse: data['inverse'] is List ? data['inverse'] as List : const [],
+    );
+  }
+
+  Future<FeatureLibraryListModel> listFeatures({
+    String? query,
+    int limit = 200,
+    int offset = 0,
+  }) async {
+    final params = <String, String>{
+      'limit': '$limit',
+      'offset': '$offset',
+      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+    };
+    final data = await _send(
+      'GET',
+      '/v1/features?${Uri(queryParameters: params).query}',
+    );
+    final features = data['features'];
+    return FeatureLibraryListModel(
+      features: features is List
+          ? features
+                .whereType<Map>()
+                .map(
+                  (item) =>
+                      FeatureRecordModel.fromJson(Map<String, dynamic>.from(item)),
+                )
+                .toList()
+          : <FeatureRecordModel>[],
+      total: data['total'] is num ? (data['total'] as num).toInt() : 0,
+    );
+  }
+
+  Future<FeatureRecordModel> saveFeature(
+    String featureKey,
+    String content, {
+    bool replace = false,
+  }) async {
+    final data = await _send(
+      'PUT',
+      '/v1/features/${Uri.encodeComponent(featureKey)}',
+      body: <String, dynamic>{
+        'content': content,
+        if (replace) 'replace': true,
+      },
+    );
+    return FeatureRecordModel.fromJson(
+      Map<String, dynamic>.from(data['feature'] as Map),
+    );
+  }
+
+  Future<void> deleteFeature(String featureKey) async {
+    await _send(
+      'DELETE',
+      '/v1/features/${Uri.encodeComponent(featureKey)}',
+    );
+  }
+
+  Future<Uint8List> exportFeatureDatabase() async {
+    final request = http.Request('GET', _uri('/v1/features/export'));
+    request.headers['authorization'] = 'Bearer $token';
+    request.headers['accept'] = 'application/vnd.sqlite3';
+    final streamed = await _client
+        .send(request)
+        .timeout(const Duration(seconds: 120));
+    final response = await http.Response.fromStream(
+      streamed,
+    ).timeout(const Duration(seconds: 120));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      Map<String, dynamic> decoded = <String, dynamic>{};
+      try {
+        final parsed = jsonDecode(response.body);
+        if (parsed is Map) decoded = Map<String, dynamic>.from(parsed);
+      } catch (_) {
+        // Ignore non-JSON error bodies.
+      }
+      final error = decoded['error'];
+      final errorMap = error is Map ? error : <String, dynamic>{};
+      throw ApiException(
+        response.statusCode,
+        errorMap['code']?.toString() ?? 'http_error',
+        errorMap['message']?.toString() ?? '导出特征库失败',
+      );
+    }
+    return response.bodyBytes;
+  }
+
+  Future<Map<String, dynamic>> importFeatureDatabase(Uint8List bytes) async {
+    final request = http.Request('POST', _uri('/v1/features/import'));
+    request.headers['authorization'] = 'Bearer $token';
+    request.headers['accept'] = 'application/json';
+    request.headers['content-type'] = 'application/vnd.sqlite3';
+    request.bodyBytes = bytes;
+    final streamed = await _client
+        .send(request)
+        .timeout(const Duration(seconds: 120));
+    final response = await http.Response.fromStream(
+      streamed,
+    ).timeout(const Duration(seconds: 120));
+    final decoded = response.body.isEmpty
+        ? <String, dynamic>{}
+        : jsonDecode(response.body);
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        decoded is! Map ||
+        decoded['ok'] != true) {
+      final error = decoded is Map ? decoded['error'] : null;
+      final errorMap = error is Map ? error : <String, dynamic>{};
+      throw ApiException(
+        response.statusCode,
+        errorMap['code']?.toString() ?? 'http_error',
+        errorMap['message']?.toString() ?? '导入特征库失败',
+      );
+    }
+    final summary = decoded['summary'];
+    return summary is Map ? Map<String, dynamic>.from(summary) : <String, dynamic>{};
+  }
+
+  Future<String> createFeatureChatSession({bool fresh = false}) async {
+    final data = await _send(
+      'POST',
+      '/v1/features/chat/sessions',
+      body: <String, dynamic>{if (fresh) 'fresh': true},
+    );
+    return data['sessionId'] as String;
+  }
+
+  Future<void> sendFeatureChat(String sessionId, String text) async {
+    await _send(
+      'POST',
+      '/v1/features/chat/sessions/${Uri.encodeComponent(sessionId)}/messages',
+      body: <String, dynamic>{'text': text},
+    );
+  }
+
+  Future<void> stopFeatureChat(String sessionId) async {
+    await _send(
+      'POST',
+      '/v1/features/chat/sessions/${Uri.encodeComponent(sessionId)}/stop',
+      body: const <String, dynamic>{},
+    );
+  }
+
+  Future<Map<String, dynamic>?> getFeatureChatModel(String sessionId) async {
+    final data = await _send(
+      'GET',
+      '/v1/features/chat/sessions/${Uri.encodeComponent(sessionId)}/model',
+    );
+    final selection = data['selection'];
+    return selection is Map ? Map<String, dynamic>.from(selection) : null;
+  }
+
+  Future<Map<String, dynamic>> selectFeatureChatModel(
+    String sessionId, {
+    required String provider,
+    required String model,
+    String? reasoningEffort,
+  }) async {
+    final data = await _send(
+      'POST',
+      '/v1/features/chat/sessions/${Uri.encodeComponent(sessionId)}/model',
+      body: <String, dynamic>{
+        'provider': provider,
+        'model': model,
+        if (reasoningEffort != null) 'reasoningEffort': reasoningEffort,
+      },
+    );
+    return Map<String, dynamic>.from(data['selection'] as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> pollFeatureChat(
+    String sessionId, {
+    required int after,
+  }) async {
+    final data = await _send(
+      'GET',
+      '/v1/features/chat/sessions/${Uri.encodeComponent(sessionId)}/events/poll?after=$after',
+    );
+    final events = data['events'];
+    return events is List
+        ? events
+              .whereType<Map>()
+              .map((event) => Map<String, dynamic>.from(event))
+              .toList()
+        : const <Map<String, dynamic>>[];
+  }
+
+  Future<void> closeFeatureChat(String sessionId) async {
+    await _send(
+      'DELETE',
+      '/v1/features/chat/sessions/${Uri.encodeComponent(sessionId)}',
     );
   }
 }

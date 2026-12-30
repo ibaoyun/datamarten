@@ -2200,3 +2200,35 @@ class TaskMigrationWarningModel {
     );
   }
 }
+
+/// One global site feature-library entry.
+class FeatureRecordModel {
+  const FeatureRecordModel({
+    required this.featureKey,
+    required this.content,
+    required this.updatedAt,
+  });
+
+  final String featureKey;
+  final String content;
+  final String updatedAt;
+
+  factory FeatureRecordModel.fromJson(Map<String, dynamic> json) {
+    return FeatureRecordModel(
+      featureKey: _str(json['featureKey']),
+      content: _str(json['content']),
+      updatedAt: _str(json['updatedAt']),
+    );
+  }
+}
+
+/// Feature-library list response.
+class FeatureLibraryListModel {
+  const FeatureLibraryListModel({
+    required this.features,
+    required this.total,
+  });
+
+  final List<FeatureRecordModel> features;
+  final int total;
+}

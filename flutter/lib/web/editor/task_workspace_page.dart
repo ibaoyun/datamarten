@@ -20,6 +20,7 @@ class TaskWorkspacePage extends StatefulWidget {
     this.onWebApiManager,
     this.onMcpManager,
     this.onComponentManager,
+    this.onFeatureLibrary,
     required this.onCreate,
     required this.onImport,
     required this.onOpen,
@@ -54,6 +55,7 @@ class TaskWorkspacePage extends StatefulWidget {
   final VoidCallback? onWebApiManager;
   final VoidCallback? onMcpManager;
   final VoidCallback? onComponentManager;
+  final VoidCallback? onFeatureLibrary;
   final void Function(String? partitionId, String partitionName) onCreate;
   final VoidCallback onImport;
   final ValueChanged<TaskSummary> onOpen;
@@ -228,6 +230,11 @@ class _TaskWorkspacePageState extends State<TaskWorkspacePage> {
                 tooltip: '组件管理',
                 onPressed: widget.busy ? null : widget.onComponentManager,
                 icon: const Icon(Icons.extension_outlined, size: 20),
+              ),
+              IconButton(
+                tooltip: '特征库',
+                onPressed: widget.busy ? null : widget.onFeatureLibrary,
+                icon: const Icon(Icons.menu_book_outlined, size: 20),
               ),
               const SizedBox(width: 8),
               OutlinedButton.icon(
