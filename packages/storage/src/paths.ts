@@ -14,6 +14,8 @@ export interface DataMartenPaths {
   componentsDir: string
   /** Persistent Playwright browser profiles. */
   pwProfilesDir: string
+  /** Single-file SQLite AI feature library. */
+  featureLibraryPath: string
 }
 
 export interface DataMartenPathOptions {
@@ -21,6 +23,7 @@ export interface DataMartenPathOptions {
   dataDir?: string
   componentsDir?: string
   pwProfilesDir?: string
+  featureLibraryPath?: string
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -66,7 +69,17 @@ export function resolveDataMartenPaths(
     nonEmpty(options.pwProfilesDir) !== undefined
       ? resolve(nonEmpty(options.pwProfilesDir)!)
       : join(rootDir, 'pwprofiles')
-  return { rootDir, dataDir, componentsDir, pwProfilesDir }
+  const featureLibraryPath =
+    nonEmpty(options.featureLibraryPath) !== undefined
+      ? resolve(nonEmpty(options.featureLibraryPath)!)
+      : join(rootDir, 'features', 'features.sqlite')
+  return {
+    rootDir,
+    dataDir,
+    componentsDir,
+    pwProfilesDir,
+    featureLibraryPath,
+  }
 }
 
 /** Default task/data directory under the unified DataMarten root. */

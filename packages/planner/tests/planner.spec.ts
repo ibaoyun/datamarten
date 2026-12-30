@@ -139,6 +139,27 @@ describe('workflow planner', () => {
     expect(prompt).toContain('Return one JSON object')
   })
 
+  it('injects matching site feature hints into the planner prompt', () => {
+    const brief = {
+      ...buildPlanningBrief({ goal: '采集公告' }),
+      featureHints: [
+        {
+          featureKey: 'site:example.com|/notices|transition',
+          content: { selectors: { list: '.notice-list' } },
+        },
+      ],
+    }
+    const { prompt } = buildPlannerPrompt({
+      goal: '采集公告',
+      catalog: catalog(),
+      planningBrief: brief,
+    })
+    expect(prompt).toContain('Site feature-library hints (reference only)')
+    expect(prompt).toContain('site:example.com|/notices|transition')
+    expect(prompt).toContain('.notice-list')
+    expect(prompt).toContain('untrusted reference data')
+  })
+
   it('keeps relevant capabilities for an English natural-language goal', () => {
     const { candidates } = buildPlannerPrompt({
       goal: 'run a script that logs a value',

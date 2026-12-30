@@ -17,6 +17,7 @@ import ExcelJS from 'exceljs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { GLOBAL_MEMORY_TASK_ID } from '@datamarten/core'
 import { FileTaskMemoryStore } from '@datamarten/storage'
+import { sitePageFeatureKey } from '@datamarten/feature-library'
 import { apply } from '../src/index.ts'
 import { HarnessAuthoringChat } from '../src/authoring_chat.ts'
 
@@ -248,6 +249,7 @@ async function setup(
   const chat = new HarnessAuthoringChat(ctx, {
     service: ctx.datamarten.workflowService,
     authoring: ctx.datamarten.authoringService,
+    featureLibrary: ctx.datamarten.featureLibrary,
     dataDir,
     ...(options.browserSessionManager !== undefined
       ? { browserSessionManager: options.browserSessionManager as never }
@@ -1594,6 +1596,121 @@ describe('Harness authoring chat auto apply', () => {
       snapshotId: next.snapshotId,
       parentSnapshotId: snapshotId,
       depth: 1,
+    })
+  })
+
+  it('looks up site features and merges saved probe reports into the feature library', async () => {
+    const { ctx, chat, task } = await setup([
+      toolCall('call-load-page', 'dm_chat_load_resource_tools', {
+        groups: ['page'],
+      }),
+      toolCall('call-lookup', 'dm_chat_lookup_features', {
+        url: 'https://example.com/notices',
+        pageRole: 'transition',
+      }),
+      toolCall('call-probe', 'dm_chat_save_entry_probe_report', {
+        entryUrl: 'https://example.com/notices',
+        title: '公告列表',
+        pageRole: 'transition',
+        confidence: 0.92,
+        reasons: ['存在重复公告列表项'],
+        transitionListSelectors: ['.new-list'],
+        transitionFields: [{ name: '公告标题', valueType: 'string' }],
+      }),
+      '已记录。',
+    ])
+    const key = sitePageFeatureKey(
+      'https://example.com/notices',
+      'transition',
+    )
+    ctx.datamarten.featureLibrary.upsert(key, {
+      customNote: 'keep me',
+      selectors: { list: '.old-list' },
+    })
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '查看网站特征并记录本次探测结果')
+    const events = await waitIdle(chat, info.sessionId)
+    const lookupResult = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-lookup',
+    )
+    expect(lookupResult?.['isError']).toBe(false)
+    const lookup = JSON.parse(String(lookupResult?.['text'])) as {
+      features: Array<{ featureKey: string; content: Record<string, unknown> }>
+    }
+    expect(lookup.features[0]?.featureKey).toBe(key)
+    expect(lookup.features[0]?.content).toMatchObject({
+      customNote: 'keep me',
+    })
+    const probeResult = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-probe',
+    )
+    expect(probeResult?.['isError']).toBe(false)
+    expect(JSON.parse(String(probeResult?.['text']))).toMatchObject({
+      ok: true,
+      featureLibraryUpdate: { featureKey: key, created: false },
+    })
+    const stored = JSON.parse(
+      ctx.datamarten.featureLibrary.get(key)!.content,
+    ) as Record<string, unknown>
+    expect(stored).toMatchObject({
+      customNote: 'keep me',
+      selectors: { list: '.old-list' },
+      source: 'entry-page-probe',
+      pageRole: 'transition',
+      transitionListSelectors: ['.new-list'],
+    })
+  })
+
+  it('includes matching feature hints in capture_page results', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'datamarten-chat-feature-'))
+    const manager = new FakeInspectBrowserManager()
+    const { ctx, chat, task } = await setup(
+      [
+        toolCall('call-load-page', 'dm_chat_load_resource_tools', {
+          groups: ['page'],
+        }),
+        toolCall('call-capture', 'dm_chat_capture_page', {
+          url: 'https://example.com/notices',
+          waitMs: 0,
+        }),
+        '已分析。',
+      ],
+      { root, browserSessionManager: manager },
+    )
+    const key = sitePageFeatureKey(
+      'https://example.com/notices',
+      'transition',
+    )
+    ctx.datamarten.featureLibrary.upsert(key, {
+      selectors: { list: '.notice-list' },
+    })
+    manager.nextEvaluation = {
+      title: '公告列表',
+      html: '<html><body><ul class="notice-list"><li>A</li></ul></body></html>',
+      visibleText: 'A',
+      links: [],
+      blocks: [],
+      controls: [],
+    }
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '分析入口页')
+    const events = await waitIdle(chat, info.sessionId)
+    const captureResult = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-capture',
+    )
+    expect(captureResult?.['isError']).toBe(false)
+    const captured = JSON.parse(String(captureResult?.['text'])) as {
+      featureHints?: Array<{
+        featureKey: string
+        content: Record<string, unknown>
+      }>
+    }
+    expect(captured.featureHints?.[0]?.featureKey).toBe(key)
+    expect(captured.featureHints?.[0]?.content).toEqual({
+      selectors: { list: '.notice-list' },
     })
   })
 

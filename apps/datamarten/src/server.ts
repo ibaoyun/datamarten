@@ -31,6 +31,7 @@ export async function startRuntimeServer(
     ...(options.port !== undefined ? { port: options.port } : {}),
     ...(options.token !== undefined ? { token: options.token } : {}),
     workflowService: runtime.workflowService,
+    featureLibrary: runtime.featureLibrary,
   })
   return { runtime, server }
 }

@@ -19,6 +19,7 @@
     "@datamarten/catalog": "workspace:*",
     "@datamarten/contracts": "workspace:*",
     "@datamarten/core": "workspace:*",
+    "@datamarten/feature-library": "workspace:*",
     "@datamarten/service": "workspace:*",
     "zod": "4.6.6"
   },

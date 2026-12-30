@@ -17,6 +17,7 @@
   "license": "MIT",
   "dependencies": {
     "@datamarten/core": "workspace:*",
+    "@datamarten/feature-library": "workspace:*",
     "@datamarten/planner": "workspace:*",
     "@datamarten/service": "workspace:*",
     "exceljs": "4.4.0",

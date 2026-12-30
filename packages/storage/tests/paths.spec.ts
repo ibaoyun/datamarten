@@ -22,6 +22,7 @@ describe('DataMarten unified storage paths', () => {
       dataDir: join(root, 'tasks'),
       componentsDir: join(root, 'components'),
       pwProfilesDir: join(root, 'pwprofiles'),
+      featureLibraryPath: join(root, 'features', 'features.sqlite'),
     })
   })
 
@@ -32,6 +33,9 @@ describe('DataMarten unified storage paths', () => {
     expect(paths.dataDir).toBe(join(root, 'tasks'))
     expect(paths.componentsDir).toBe(join(root, 'components'))
     expect(paths.pwProfilesDir).toBe(join(root, 'pwprofiles'))
+    expect(paths.featureLibraryPath).toBe(
+      join(root, 'features', 'features.sqlite'),
+    )
   })
 
   it('keeps sibling directories under the parent of a custom tasks dataDir', () => {
@@ -62,9 +66,13 @@ describe('DataMarten unified storage paths', () => {
     const overridden = resolveDataMartenPaths({
       componentsDir: resolve('/elsewhere/components'),
       pwProfilesDir: resolve('/elsewhere/profiles'),
+      featureLibraryPath: resolve('/elsewhere/features.sqlite'),
     })
     expect(overridden.rootDir).toBe(root)
     expect(overridden.componentsDir).toBe(resolve('/elsewhere/components'))
     expect(overridden.pwProfilesDir).toBe(resolve('/elsewhere/profiles'))
+    expect(overridden.featureLibraryPath).toBe(
+      resolve('/elsewhere/features.sqlite'),
+    )
   })
 })

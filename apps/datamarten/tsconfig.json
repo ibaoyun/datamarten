@@ -15,6 +15,7 @@
     { "path": "../../packages/service" },
     { "path": "../../packages/storage" },
     { "path": "../../packages/builtin" },
-    { "path": "../../packages/executors" }
+    { "path": "../../packages/executors" },
+    { "path": "../../packages/feature-library" }
   ]
 }

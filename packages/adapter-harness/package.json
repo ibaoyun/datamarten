@@ -27,6 +27,7 @@
     "@datamarten/core": "workspace:*",
     "@datamarten/dataset": "workspace:*",
     "@datamarten/executors": "workspace:*",
+    "@datamarten/feature-library": "workspace:*",
     "@datamarten/planner": "workspace:*",
     "@datamarten/service": "workspace:*",
     "@datamarten/storage": "workspace:*",

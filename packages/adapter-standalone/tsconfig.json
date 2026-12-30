@@ -12,6 +12,9 @@
       "path": "../core"
     },
     {
+      "path": "../feature-library"
+    },
+    {
       "path": "../mcp-server"
     },
     {

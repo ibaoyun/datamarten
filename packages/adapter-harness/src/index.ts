@@ -36,6 +36,7 @@ import {
   type RememberTaskMemoryInput,
 } from '@datamarten/core'
 import { TaskTableProvider } from '@datamarten/dataset'
+import { FeatureLibraryService } from '@datamarten/feature-library'
 import {
   BrowserSessionManager,
   ComponentManager,
@@ -67,6 +68,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { KernelInfo } from '@datamarten/core'
 import { HarnessAgentRuntime } from './agent_runtime.ts'
 import { HarnessAuthoringChat } from './authoring_chat.ts'
+import { HarnessFeatureChat } from './feature_chat.ts'
 import { createAuthoringTools } from './authoring_tools.ts'
 import { startBootstrapServer } from './bootstrap_server.ts'
 import { HarnessLlmRuntime } from './llm_runtime.ts'
@@ -137,6 +139,7 @@ export interface DataMartenHost {
   readonly dataDir: string
   readonly componentsDir: string
   readonly pwProfilesDir: string
+  readonly featureLibraryPath: string
   readonly kernel: KernelInfo & { readonly harness: true }
   /** Agent step execution backed by the Harness AgentLoop. */
   readonly agentRuntime: AgentRuntime
@@ -146,6 +149,10 @@ export interface DataMartenHost {
   readonly workflowService: WorkflowService
   /** Planner-backed plan/apply/undo sessions. */
   readonly authoringService: AuthoringService
+  /** Global SQLite-backed site feature library. */
+  readonly featureLibrary: FeatureLibraryService
+  /** Dedicated AI chat bridge for managing the feature library. */
+  readonly featureChat: HarnessFeatureChat
   /** Loopback core API URL. */
   apiUrl?: string
   /** Loopback Streamable HTTP MCP endpoint URL. */
@@ -194,6 +201,7 @@ export async function apply(
     dataDir,
     componentsDir,
     pwProfilesDir,
+    paths.featureLibraryPath,
     config.toolApproval,
     config.editor !== undefined,
   )
@@ -204,11 +212,14 @@ export async function apply(
     dataDir,
     componentsDir,
     pwProfilesDir,
+    featureLibraryPath: paths.featureLibraryPath,
     kernel,
     agentRuntime: runtime.agentRuntime,
     llmRuntime: runtime.llmRuntime,
     workflowService: runtime.workflowService,
     authoringService: runtime.authoringService,
+    featureLibrary: runtime.featureLibrary,
+    featureChat: runtime.featureChat,
   }
   ctx.provide('datamarten', host)
   let reviewUrl:
@@ -280,6 +291,8 @@ export async function apply(
       webApiService: runtime.webApiService,
       mcpService: runtime.mcpService,
       components: componentAdminApi(runtime.componentManager),
+      featureLibrary: runtime.featureLibrary,
+      featureChat: runtime.featureChat,
     })
     const apiUrl = api.url
     const mcpUrl = `${apiUrl}/mcp`
@@ -588,6 +601,7 @@ async function createHostRuntime(
   dataDir: string,
   componentsDir: string,
   pwProfilesDir: string,
+  featureLibraryPath: string,
   toolApproval: 'allow' | 'inherit' | undefined,
   autoStartNode: boolean,
 ): Promise<{
@@ -600,6 +614,8 @@ async function createHostRuntime(
   authoringChat: HarnessAuthoringChat
   modelCatalog: HarnessModelCatalog
   componentManager: ComponentManager
+  featureLibrary: FeatureLibraryService
+  featureChat: HarnessFeatureChat
   refreshComponents: () => Promise<void>
 }> {
   const capabilities = new CapabilityRegistry()
@@ -779,6 +795,17 @@ async function createHostRuntime(
   )
   ctx.effect(() => stopBrowserSettingsListener)
 
+  const featureLibrary = new FeatureLibraryService({
+    dbPath: featureLibraryPath,
+  })
+  ctx.effect(() => () => featureLibrary.close())
+  const featureChat = new HarnessFeatureChat(ctx, {
+    library: featureLibrary,
+    dataDir,
+  })
+  ctx.effect(() => () => {
+    void featureChat.dispose()
+  })
   const authoringService = new AuthoringService({
     service: workflowService,
     catalog,
@@ -787,6 +814,7 @@ async function createHostRuntime(
     webApiService,
     mcpService,
     taskMemoryStore,
+    featureLibrary,
     plansPath: join(dataDir, 'authoring-plans.json'),
   })
   const authoringChat = new HarnessAuthoringChat(ctx, {
@@ -796,6 +824,7 @@ async function createHostRuntime(
     webApiService,
     mcpService,
     componentManager,
+    featureLibrary,
     memoryStore: taskMemoryStore,
     dataDir,
     debugRecorder: aiDebug,
@@ -812,6 +841,8 @@ async function createHostRuntime(
     authoringChat,
     modelCatalog,
     componentManager,
+    featureLibrary,
+    featureChat,
     refreshComponents,
   }
 }

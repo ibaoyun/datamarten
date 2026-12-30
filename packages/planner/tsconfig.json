@@ -18,6 +18,9 @@
       "path": "../core"
     },
     {
+      "path": "../feature-library"
+    },
+    {
       "path": "../service"
     }
   ]

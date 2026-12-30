@@ -12,6 +12,7 @@ import type { AddressInfo } from 'node:net'
 import type { ServerResponse } from 'node:http'
 import { createDataMartenMcpHttpHandler } from '@datamarten/mcp-server'
 import { kernelInfo } from '@datamarten/core'
+import type { FeatureLibraryService } from '@datamarten/feature-library'
 import type { AuthoringService } from '@datamarten/planner'
 import type {
   McpService,
@@ -19,7 +20,9 @@ import type {
   WorkflowService,
 } from '@datamarten/service'
 import type { AuthoringChatBridge } from './authoring_chat.ts'
+import type { FeatureChatBridge } from './feature_chat.ts'
 import { corsHeaders, sendJson } from './http.ts'
+import { handleFeatureApi } from './feature_api.ts'
 import type { ModelCatalog } from './model_catalog.ts'
 import {
   handleWorkflowApi,
@@ -35,11 +38,19 @@ export type {
   AuthoringChatModelSelection,
   AuthoringChatSessionInfo,
 } from './authoring_chat.ts'
+export type {
+  FeatureChatBridge,
+  FeatureChatEvent,
+  FeatureChatModelSelection,
+  FeatureChatSessionInfo,
+} from './feature_chat.ts'
 export { nodeMentionPromptSection } from './authoring_chat.ts'
 export type { ModelCatalog, ModelOption } from './model_catalog.ts'
 export type { ComponentAdminApi } from './workflow_api.ts'
+export type { FeatureLibraryService } from '@datamarten/feature-library'
 export * from './standalone_llm.ts'
 export * from './standalone_authoring_chat.ts'
+export { handleFeatureApi } from './feature_api.ts'
 
 /** Options for the standalone server. */
 export interface StandaloneServerOptions {
@@ -63,6 +74,10 @@ export interface StandaloneServerOptions {
   modelCatalog?: ModelCatalog
   /** Optional custom component management API for editor/AI tools. */
   components?: ComponentAdminApi
+  /** Optional global SQLite feature library. */
+  featureLibrary?: FeatureLibraryService
+  /** Optional AI chat bridge for managing the feature library. */
+  featureChat?: FeatureChatBridge
 }
 
 /** Handle returned once the server is listening. */
@@ -111,6 +126,8 @@ export async function startStandaloneServer(
       options.mcpService,
       options.components,
       mcpHandler,
+      options.featureLibrary,
+      options.featureChat,
     ).catch((error: unknown) => {
       console.error(error)
       sendJson(response, 500, {
@@ -157,6 +174,8 @@ async function handleRequest(
   mcpHandler:
     | import('@datamarten/mcp-server').DataMartenMcpHttpHandler
     | undefined,
+  featureLibrary: FeatureLibraryService | undefined,
+  featureChat?: FeatureChatBridge,
 ): Promise<void> {
   if (request.method === 'OPTIONS') {
     response.writeHead(204, corsHeaders)
@@ -238,6 +257,12 @@ async function handleRequest(
 
   if (mcpHandler !== undefined && url.pathname === '/mcp') {
     await mcpHandler.handle(request, response)
+    return
+  }
+
+  if (
+    await handleFeatureApi(request, response, url, featureLibrary, featureChat)
+  ) {
     return
   }
 

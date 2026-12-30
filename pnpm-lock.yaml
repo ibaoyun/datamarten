@@ -56,6 +56,9 @@ importers:
       '@datamarten/executors':
         specifier: workspace:*
         version: link:../../packages/executors
+      '@datamarten/feature-library':
+        specifier: workspace:*
+        version: link:../../packages/feature-library
       '@datamarten/service':
         specifier: workspace:*
         version: link:../../packages/service
@@ -99,6 +102,9 @@ importers:
       '@datamarten/executors':
         specifier: workspace:*
         version: link:../executors
+      '@datamarten/feature-library':
+        specifier: workspace:*
+        version: link:../feature-library
       '@datamarten/planner':
         specifier: workspace:*
         version: link:../planner
@@ -148,6 +154,9 @@ importers:
       '@datamarten/core':
         specifier: workspace:*
         version: link:../core
+      '@datamarten/feature-library':
+        specifier: workspace:*
+        version: link:../feature-library
       '@datamarten/mcp-server':
         specifier: workspace:*
         version: link:../mcp-server
@@ -335,6 +344,9 @@ importers:
       '@datamarten/core':
         specifier: workspace:*
         version: link:../core
+      '@datamarten/feature-library':
+        specifier: workspace:*
+        version: link:../feature-library
       '@datamarten/service':
         specifier: workspace:*
         version: link:../service

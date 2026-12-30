@@ -15,6 +15,7 @@ import {
 } from 'node:fs'
 import { dirname } from 'node:path'
 import type { CapabilityCatalog } from '@datamarten/catalog'
+import type { FeatureLibraryService } from '@datamarten/feature-library'
 import type {
   AgentRuntime,
 } from '@datamarten/contracts'
@@ -43,6 +44,7 @@ import {
   generateWorkflowBlueprint,
   normalizeWorkflowBlueprint,
   type BlueprintWorkflowRole,
+  type FeatureHint,
   type PlanningBrief,
   type WorkflowBlueprint,
 } from './blueprint.ts'
@@ -88,6 +90,8 @@ export interface AuthoringServiceOptions {
   mcpService?: McpService
   /** Per-task user-confirmed memory applied to blueprint and node planning. */
   taskMemoryStore?: TaskMemoryStore
+  /** Global site feature library; matching hints are injected into planning. */
+  featureLibrary?: FeatureLibraryService
   /** Repair rounds per plan; defaults to 3. */
   maxRounds?: number
   /** Optional JSON file used to persist plan sessions across restarts. */
@@ -257,6 +261,34 @@ export class AuthoringService {
     return this.options.catalog.snapshot()
   }
 
+  private resolveFeatureHints(
+    input: CreateAuthoringPlanInput,
+    brief: PlanningBrief,
+  ): FeatureHint[] {
+    const library = this.options.featureLibrary
+    if (library === undefined) return []
+    const explicit = brief.featureHints ?? input.planningBrief?.featureHints
+    if (explicit !== undefined && explicit.length > 0) return explicit
+    const probe = input.entryProbeReport ?? brief.entryProbeReport
+    const urlMatch = /https?:\/\/[^\s<>"'）)\]】，。；;]+/iu.exec(
+      input.goal,
+    )
+    const targetUrl =
+      probe?.entryUrl ??
+      probe?.finalUrl ??
+      brief.target?.url ??
+      urlMatch?.[0]?.replace(/[.,;:!?]+$/u, '')
+    if (targetUrl === undefined) return []
+    try {
+      return library.lookup(targetUrl, probe?.pageRole).map((record) => ({
+        featureKey: record.featureKey,
+        content: record.parsed,
+      }))
+    } catch {
+      return []
+    }
+  }
+
   /** Compute a blueprint, provision its tables, and plan the target workflow(s). */
   async plan(input: CreateAuthoringPlanInput): Promise<AuthoringPlanSession> {
     const workflowId = await this.resolveWorkflowId(
@@ -342,6 +374,10 @@ export class AuthoringService {
             ...(resultSchema !== undefined ? { resultSchema } : {}),
             ...(entryProbeReport !== undefined ? { entryProbeReport } : {}),
           })
+    const featureHints = this.resolveFeatureHints(input, brief)
+    if (featureHints.length > 0) {
+      brief.featureHints = featureHints
+    }
     const blueprintResult =
       input.blueprint !== undefined
         ? undefined

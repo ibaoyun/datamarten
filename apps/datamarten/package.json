@@ -32,6 +32,7 @@
     "@datamarten/service": "workspace:*",
     "@datamarten/storage": "workspace:*",
     "@datamarten/builtin": "workspace:*",
-    "@datamarten/executors": "workspace:*"
+    "@datamarten/executors": "workspace:*",
+    "@datamarten/feature-library": "workspace:*"
   }
 }

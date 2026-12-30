@@ -12,6 +12,7 @@ import {
 } from '@datamarten/builtin'
 import { TaskTableProvider } from '@datamarten/dataset'
 import { CapabilityRegistry } from '@datamarten/core'
+import { FeatureLibraryService } from '@datamarten/feature-library'
 import {
   createBuiltinExecutorRegistry,
   type NodeExecutorRegistry,
@@ -40,9 +41,11 @@ export interface DataMartenRuntime {
   dataDir: string
   componentsDir: string
   pwProfilesDir: string
+  featureLibraryPath: string
   capabilities: CapabilityRegistry
   executors: NodeExecutorRegistry
   workflowService: WorkflowService
+  featureLibrary: FeatureLibraryService
   seeded?: TaskView
 }
 
@@ -83,15 +86,20 @@ export async function createRuntime(
 
   const seeded =
     options.seed === true ? await seedExampleWorkflow(workflowService) : undefined
+  const featureLibrary = new FeatureLibraryService({
+    dbPath: paths.featureLibraryPath,
+  })
 
   return {
     rootDir: paths.rootDir,
     dataDir,
     componentsDir: paths.componentsDir,
     pwProfilesDir: paths.pwProfilesDir,
+    featureLibraryPath: paths.featureLibraryPath,
     capabilities,
     executors,
     workflowService,
+    featureLibrary,
     ...(seeded != null ? { seeded } : {}),
   }
 }
