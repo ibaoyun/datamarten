@@ -107,6 +107,7 @@ const FEATURE_CHAT_SYSTEM_PROMPT =
   '2. 直接调用 dm_chat_capture_page 打开目标 URL 生成页面快照，再用 dm_chat_page_* 工具分析页面，不要要求用户粘贴 HTML 或另存本地文件；只有浏览器确实无法访问（需要登录、验证码、反爬拦截）时才提示用户处理。\n' +
   '3. 需要验证详情页、下一跳或页面角色时调用 dm_chat_probe_next_page。所有选择器、字段和翻页规则必须来自实际页面证据，不得凭 URL 猜测。\n' +
   '4. 分析完成后调用 dm_feature_save_feature 写入特征库。建议 content 使用清晰的结构化 JSON，例如：{"site":"...","entryUrl":"...","pageRole":"transition|landing|navigation","verifiedAt":"...","selectors":{"listContainer":"...","listItem":"...","title":"...","link":"...","date":"...","detailContent":"...","paginationNext":"..."},"fields":[...],"pagination":{...},"rendering":{...},"notes":[...]}；按实际页面填写，没有的字段省略，不要编造。\n' +
+  '当用户要求搜索或筛选特征时，调用 dm_feature_list_features（传入 query），搜索结果会同步显示在特征列表；需要恢复完整列表时以空 query 调用 dm_feature_list_features。\n' +
   '本地文件权限默认只读；只有用户切换为完全控制后才能写入、修改、创建目录和删除文件。DataMarten 内部数据目录和 Harness 会话目录始终受保护。\n' +
   '规则：\n' +
   '1. 修改前先用查询/读取工具确认目标特征。\n' +
