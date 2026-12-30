@@ -6,15 +6,16 @@ import type {
 import { CapabilitySnapshot as SnapshotClass } from '@datamarten/catalog'
 import type { CapabilityDefinition } from '@datamarten/core'
 import {
-  groupsForBlueprint,
   groupsForBrief,
   type BlueprintWorkflowRole,
   type PlanningBrief,
   type WorkflowBlueprint,
 } from './blueprint.ts'
+import { StageCapabilityPolicy } from './stage_capability_policy.ts'
 
 export type SelectionReasonKind =
   | 'core_fallback'
+  | 'stage_capability'
   | 'goal_search'
   | 'blueprint_group'
   | 'existing_node'
@@ -61,8 +62,26 @@ export interface CandidateSelector {
   select(context: CapabilitySelectionContext): CapabilitySelection
 }
 
-/** Select only the capabilities needed by the brief/blueprint plus light search. */
+const GOAL_CATEGORY_HINTS: Readonly<Record<string, RegExp>> = {
+  media: /视频|音频|ffmpeg|转码|gif|压缩|媒体/iu,
+  office: /excel|pdf|markdown|文档|表格文件/iu,
+  network: /api|接口|http|url|webapi|请求/iu,
+  security: /签名|加密|jwt|鉴权|signature/iu,
+  encoding: /base64|gbk|编码|解码/iu,
+  mcp: /mcp/iu,
+  component: /组件|component/iu,
+  script: /脚本|script/iu,
+  system: /uuid|时间戳|当前时间|任务id|运行id/iu,
+  browser: /浏览器|网页|网站|页面|playwright|采集|抓取|爬取/iu,
+  data: /数据|表|字段|对象|数组|json|文本/iu,
+  flow: /流程|条件|循环|分支/iu,
+  ai: /llm|大模型|模型/iu,
+}
+
+/** Select the capabilities implied by each blueprint stage or the goal brief. */
 export class BlueprintCandidateSelector implements CandidateSelector {
+  private readonly stagePolicy = new StageCapabilityPolicy()
+
   select(options: CapabilitySelectionContext): CapabilitySelection {
     const { snapshot } = options
     const known = new Map(snapshot.list().map((item) => [item.typeKey, item]))
@@ -83,18 +102,21 @@ export class BlueprintCandidateSelector implements CandidateSelector {
             ),
           }
         : options.blueprint
-    const groups = new Set(
-      relevantBlueprint !== undefined
-        ? groupsForBlueprint(relevantBlueprint)
-        : groupsForBrief(options.brief),
-    )
+    const existingTypes = existingNodeTypes(options.workflow)
+    const stages = relevantBlueprint?.stages ?? []
+    const legacyGroups =
+      stages.length === 0 ? new Set(groupsForBrief(options.brief)) : new Set<string>()
     const webApiRequired =
-      groups.has('network/api') ||
       options.brief.userConstraints.some(
         (constraint) => constraint.kind === 'mustUseWebApi',
       ) ||
-      existingNodeTypes(options.workflow).some(
-        (typeKey) => typeKey === 'api.method',
+      existingTypes.includes('api.method') ||
+      legacyGroups.has('network/api') ||
+      stages.some(
+        (stage) =>
+          stage.kind === 'api_call' ||
+          stage.kind === 'submit_external' ||
+          stage.bindings?.webApiMethodId !== undefined,
       )
 
     const add = (typeKey: string, reason?: SelectionReason): void => {
@@ -143,21 +165,95 @@ export class BlueprintCandidateSelector implements CandidateSelector {
     ]) {
       add(typeKey, { kind: 'core_fallback', detail: 'core flow/fallback' })
     }
-    const searchText = `${options.brief.goal}\n${options.brief.userConstraints
-      .map(
-        (constraint) =>
-          `${constraint.providerName ?? ''} ${constraint.methodName ?? ''}`,
-      )
-      .join(' ')}`.trim()
-    for (const candidate of snapshot.search({
-      text: searchText,
-      limit: options.maxCandidates ?? 10,
-    })) {
-      add(candidate.typeKey, { kind: 'goal_search', detail: 'goal match' })
+
+    if (stages.length > 0) {
+      // Blueprint-driven selection: stage kind decides the focused capability
+      // set. Legitimate complex flows may produce many candidates; there is no
+      // arbitrary total candidate cap.
+      for (const stage of stages) {
+        for (const choice of this.stagePolicy.select(stage, snapshot)) {
+          add(choice.typeKey, {
+            kind: 'stage_capability',
+            detail: choice.detail,
+          })
+        }
+      }
+      if (
+        stages.some(
+          (stage) =>
+            stage.kind === 'browser_collect' ||
+            stage.kind === 'browser_request' ||
+            stage.kind === 'navigation',
+        ) &&
+        !selected.has('browser.playwright.open')
+      ) {
+        add('browser.playwright.open', {
+          kind: 'stage_capability',
+          detail: 'playwright-session-precondition',
+        })
+      }
+      // Supplementary discovery stays category- and lexical-precision filtered;
+      // it does not cap or expand whole categories.
+      const allowedCategories = new Set<string>()
+      for (const stage of stages) {
+        for (const group of stage.capabilityGroups) {
+          const [category] = group.split('/', 2)
+          if (category !== undefined) allowedCategories.add(category)
+        }
+      }
+      for (const [category, pattern] of Object.entries(GOAL_CATEGORY_HINTS)) {
+        if (pattern.test(options.brief.goal)) allowedCategories.add(category)
+      }
+      addPreciseGoalSearch({
+        snapshot,
+        searchText: `${options.brief.goal}\n${options.brief.userConstraints
+          .map(
+            (constraint) =>
+              `${constraint.providerName ?? ''} ${constraint.methodName ?? ''}`,
+          )
+          .join(' ')}`.trim(),
+        allowedCategories,
+        add,
+        reasonKind: 'goal_search',
+      })
+    } else {
+      // No blueprint (simple / legacy path): use brief-derived groups and a
+      // category-filtered goal search for discovery.
+      const groups = legacyGroups
+      const allowedCategories = new Set<string>()
+      for (const group of groups) {
+        const [category] = group.split('/', 2)
+        if (category !== undefined) allowedCategories.add(category)
+      }
+      for (const [category, pattern] of Object.entries(GOAL_CATEGORY_HINTS)) {
+        if (pattern.test(options.brief.goal)) allowedCategories.add(category)
+      }
+      const searchText = `${options.brief.goal}\n${options.brief.userConstraints
+        .map(
+          (constraint) =>
+            `${constraint.providerName ?? ''} ${constraint.methodName ?? ''}`,
+        )
+        .join(' ')}`.trim()
+      addPreciseGoalSearch({
+        snapshot,
+        searchText,
+        allowedCategories,
+        add,
+        reasonKind: 'goal_search',
+      })
+      for (const group of groups) {
+        addGroup(group, 'blueprint_group')
+      }
+      if (
+        options.brief.userConstraints.some(
+          (constraint) => constraint.kind === 'mustUsePlaywright',
+        )
+      ) {
+        addGroup('browser/session', 'explicit_constraint')
+        addGroup('browser/navigation', 'explicit_constraint')
+      }
     }
-    for (const group of groups) {
-      addGroup(group, 'blueprint_group')
-    }
+
     if (
       options.brief.userConstraints.some(
         (constraint) => constraint.kind === 'mustUseWebApi',
@@ -168,15 +264,7 @@ export class BlueprintCandidateSelector implements CandidateSelector {
         detail: 'mustUseWebApi',
       })
     }
-    if (
-      options.brief.userConstraints.some(
-        (constraint) => constraint.kind === 'mustUsePlaywright',
-      )
-    ) {
-      addGroup('browser/session', 'explicit_constraint')
-      addGroup('browser/navigation', 'explicit_constraint')
-    }
-    for (const typeKey of existingNodeTypes(options.workflow)) {
+    for (const typeKey of existingTypes) {
       add(typeKey, { kind: 'existing_node', detail: 'existing workflow node' })
     }
     return new CapabilitySelection(
@@ -187,6 +275,52 @@ export class BlueprintCandidateSelector implements CandidateSelector {
       })),
     )
   }
+}
+
+function addPreciseGoalSearch(options: {
+  snapshot: CapabilitySnapshot
+  searchText: string
+  allowedCategories: ReadonlySet<string>
+  add: (typeKey: string, reason: SelectionReason) => void
+  reasonKind: SelectionReasonKind
+}): void {
+  const tokens = goalSearchTokens(options.searchText)
+  if (tokens.length === 0) return
+  for (const candidate of options.snapshot.search({
+    text: options.searchText,
+    limit: 200,
+  })) {
+    const definition = options.snapshot.definition(candidate.typeKey)
+    if (definition === undefined) continue
+    const category = definition.category ?? 'other'
+    if (!options.allowedCategories.has(category)) continue
+    if (category === 'component' && !options.allowedCategories.has('component')) {
+      continue
+    }
+    const haystack =
+      `${definition.typeKey} ${definition.title} ${definition.tags.join(' ')}`.toLowerCase()
+    if (!tokens.some((token) => haystack.includes(token))) continue
+    options.add(candidate.typeKey, {
+      kind: options.reasonKind,
+      detail: 'precise goal match',
+    })
+  }
+}
+
+function goalSearchTokens(text: string): string[] {
+  const tokens = new Set<string>()
+  const normalized = text
+    .toLowerCase()
+    .replace(/https?:\/\/[^\s<>"'）)\]】，。；;]+/gu, ' ')
+  for (const word of normalized.match(/[a-z][a-z0-9_.-]{2,}/gu) ?? []) {
+    tokens.add(word)
+  }
+  for (const chunk of normalized.match(/[\p{Script=Han}]{2,}/gu) ?? []) {
+    for (let index = 0; index + 1 < chunk.length; index += 1) {
+      tokens.add(chunk.slice(index, index + 2))
+    }
+  }
+  return [...tokens]
 }
 
 function existingNodeTypes(workflow: unknown): string[] {
@@ -230,9 +364,6 @@ export function selectPlannerCandidates(options: {
         ? { workflowRole: options.workflowRole }
         : {}),
       ...(options.workflow !== undefined ? { workflow: options.workflow } : {}),
-      ...(options.maxCandidates !== undefined
-        ? { maxCandidates: options.maxCandidates }
-        : {}),
     })
     .candidates()
 }

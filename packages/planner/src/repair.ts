@@ -39,6 +39,7 @@ import {
   type PlanningBrief,
   type WorkflowBlueprint,
 } from './blueprint.ts'
+import { normalizePlanDependencies } from './capability_constraints.ts'
 import { expandPlanLoops } from './loops.ts'
 import { newCompileIssues, validateWorkflowCompile } from './compile_check.ts'
 
@@ -248,7 +249,10 @@ export async function planWorkflowWithRepair(
     recordUsage(result)
     let plan: WorkflowPlan | undefined
     try {
-      plan = extractPlan(result)
+      plan = normalizePlanDependencies(
+        extractPlan(result),
+        options.domainWorkflow,
+      )
       const validation = {
         allowedTypeKeys,
         knownTypeKeys,

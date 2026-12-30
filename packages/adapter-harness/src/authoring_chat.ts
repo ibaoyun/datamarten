@@ -127,6 +127,7 @@ import {
   AUTHORING_PROMPT_VERSION,
   ExperienceRecorder,
 } from './experience.ts'
+import { AiDebugRecorder } from './ai_debug.ts'
 
 interface InspectRequest {
   resourceType(): string
@@ -1338,7 +1339,7 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '过渡页和落地页的字段提取默认使用大模型分析渲染后的 HTML；遍历过渡表统一使用游标循环：重置游标 → 读取一条 → 读到空值/无记录表示完成 → 处理 → 回到读取下一条。' +
       '全新采集流程在调用 dm_chat_plan 前必须先确认结果表结构（字段名、字段类型、唯一键/去重键）：' +
       '先检查任务已有数据表（加载 tables 资源组并调用 dm_chat_list_tables），优先采用用户已有结果表、用户文字说明或附件（CSV/TSV/JSON/文本/Markdown/Excel .xlsx 表头与样例行）；' +
-      '已有结果表直接沿用其现有字段与类型，不得覆盖已有表结构或删除记录；' +
+      '已有结果表直接沿用其现有字段与类型，不得覆盖已有表结构或删除记录；任务已有结果表且用户未明确要求修改或扩展表结构时，直接以现有结果表字段为准，不要主动建议追加字段。' +
       '用户用文字或文件提供结构时，整理成字段名、类型、唯一键的候选并回显请用户确认（用户明确授权按建议直接做时才可直接采用）；' +
       '用户未提供任何结构时，先探测入口页推导候选结果表结构并请用户确认，不能凭空猜测；探测后若 dm_chat_save_entry_probe_report 返回 resultSchemaCandidate，将其中字段、类型和唯一键以可读形式回显给用户确认；' +
       '用户未指定唯一键且无法确定数据 ID 时，默认建议使用落地页地址作为唯一键。' +
@@ -1534,6 +1535,8 @@ export interface AuthoringChatOptions {
   /** Per-task memory store; defaults to a file store under dataDir. */
   memoryStore?: TaskMemoryStore
   dataDir?: string
+  /** Optional shared AI input debug recorder. */
+  debugRecorder?: AiDebugRecorder
   /** Root directory for persistent Playwright browser profiles. */
   pwProfilesDir?: string
   /** Maximum retained sessions; oldest is evicted. Defaults to 50. */
@@ -1560,6 +1563,8 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
   /** Immutable local page snapshots kept for analysis across chat turns. */
   private readonly pageSnapshots = new Map<string, PageSnapshot>()
   private readonly experience: ExperienceRecorder
+  private readonly aiDebug: AiDebugRecorder
+  private readonly debuggedSystemPrompts = new Set<string>()
   private readonly memoryStore: TaskMemoryStore | undefined
 
   constructor(
@@ -1567,6 +1572,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
     private readonly options: AuthoringChatOptions,
   ) {
     this.experience = new ExperienceRecorder(options.dataDir)
+    this.aiDebug = options.debugRecorder ?? new AiDebugRecorder(options.dataDir)
     this.memoryStore =
       options.memoryStore ??
       (options.dataDir === undefined
@@ -1852,6 +1858,31 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
         : {}),
       ...(model?.provider !== undefined ? { provider: model.provider } : {}),
       ...(model?.model !== undefined ? { model: model.model } : {}),
+    })
+    if (!this.debuggedSystemPrompts.has(sessionId)) {
+      this.debuggedSystemPrompts.add(sessionId)
+      this.aiDebug.record({
+        kind: 'chat_system_prompt',
+        sessionId,
+        taskId: session.info.taskId,
+        workflowId: session.info.workflowId,
+        promptVersion: AUTHORING_PROMPT_VERSION,
+        text: AUTHORING_SYSTEM_INSTRUCTIONS,
+      })
+    }
+    this.aiDebug.record({
+      kind: 'chat_turn',
+      sessionId,
+      turnId,
+      taskId: session.info.taskId,
+      workflowId: session.info.workflowId,
+      instruction: text,
+      selectedNodeId: session.selectedNodeId,
+      autoApply: session.autoApply,
+      attachments: processedAttachments.meta,
+      provider: model?.provider,
+      model: model?.model,
+      taskWorkflowId: context?.workflowId,
     })
     void this.recordTurnContext(session, turnId)
     this.emit(session, {
@@ -3417,6 +3448,12 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
     }
     this.experience.record({
       type: 'event',
+      sessionId: session.info.sessionId,
+      turnId: session.currentTurnId,
+      event: next,
+    })
+    this.aiDebug.record({
+      kind: 'chat_event',
       sessionId: session.info.sessionId,
       turnId: session.currentTurnId,
       event: next,

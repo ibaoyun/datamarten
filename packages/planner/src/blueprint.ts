@@ -36,6 +36,7 @@ import {
 import {
   normalizeEntryProbeReport,
   probeExpectsLandingOnly,
+  stripEntryProbeResultCandidate,
   type EntryProbeReport,
 } from './entry_probe.ts'
 
@@ -121,6 +122,12 @@ export interface PlanningConstraint {
 }
 
 /** Compact planning input derived from the goal and configured resources. */
+export interface CollectionScope {
+  readonly paginationAllowed: boolean
+  readonly singlePageOnly: boolean
+  readonly maxPages?: number
+}
+
 export interface PlanningBrief {
   goal: string
   planningMode: 'full' | 'focused'
@@ -129,6 +136,8 @@ export interface PlanningBrief {
     siteName?: string
   }
   userConstraints: PlanningConstraint[]
+  /** Explicit pagination scope extracted from the user goal and probe hints. */
+  collectionScope?: CollectionScope
   /** Confirmed result-table contract for new collection flows. */
   resultSchema?: ResultTableSchema
   /** Confirmed entry-page probe report for collection planning. */
@@ -433,6 +442,35 @@ function normalizeText(value: string): string {
   return value.toLowerCase().replace(/\s+/gu, '')
 }
 
+/** Extract explicit page scope from the user goal and entry-probe hints. */
+export function extractCollectionScope(
+  goal: string,
+  entryProbeReport?: EntryProbeReport,
+): CollectionScope {
+  const text = `${goal}\n${entryProbeReport?.plannerHints.mainFlow ?? ''}`
+  const singlePageOnly =
+    /(?:只(?:需要)?采(?:集)?\s*(?:第)?一页|仅(?:采集)?\s*(?:第)?一页|只要第一页|不要翻页|不翻页|禁止翻页|无需翻页|只处理.{0,12}(?:这一批|第一页).{0,12}不翻页|only\s+(?:the\s+)?first\s+page)/iu.test(
+      text,
+    )
+  const maxMatch =
+    /(?:最多|至多|不超过)\s*(?:采集|抓取|翻)?\s*(\d+)\s*页|(\d+)\s*页以内/iu.exec(
+      text,
+    )
+  const rawMax = maxMatch === null ? undefined : Number(maxMatch[1] ?? maxMatch[2])
+  const maxPages =
+    rawMax !== undefined && Number.isFinite(rawMax) && rawMax > 0
+      ? Math.floor(rawMax)
+      : undefined
+  if (singlePageOnly || maxPages === 1) {
+    return { paginationAllowed: false, singlePageOnly: true, maxPages: 1 }
+  }
+  return {
+    paginationAllowed: true,
+    singlePageOnly: false,
+    ...(maxPages !== undefined ? { maxPages } : {}),
+  }
+}
+
 function includesName(text: string, name: string | undefined): boolean {
   if (name === undefined) return false
   const normalizedName = normalizeText(name)
@@ -672,10 +710,14 @@ export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief
     options.resultSchema !== undefined
       ? normalizeResultTableSchema(options.resultSchema)
       : undefined
-  const entryProbeReport =
+  const normalizedProbe =
     options.entryProbeReport !== undefined
       ? normalizeEntryProbeReport(options.entryProbeReport)
       : undefined
+  const entryProbeReport =
+    normalizedProbe !== undefined && resultSchema !== undefined
+      ? stripEntryProbeResultCandidate(normalizedProbe)
+      : normalizedProbe
   return {
     goal,
     planningMode:
@@ -691,6 +733,7 @@ export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief
         }
       : {}),
     userConstraints: constraints,
+    collectionScope: extractCollectionScope(goal, entryProbeReport),
     ...(resultSchema !== undefined ? { resultSchema } : {}),
     ...(entryProbeReport !== undefined ? { entryProbeReport } : {}),
   }
@@ -798,6 +841,22 @@ export function buildBlueprintPrompt(
     'Mandatory user constraints:',
     constraints,
     '',
+    ...(brief.collectionScope !== undefined
+      ? [
+          '## Collection scope',
+          `paginationAllowed: ${brief.collectionScope.paginationAllowed ? 'true' : 'false'}`,
+          `singlePageOnly: ${brief.collectionScope.singlePageOnly ? 'true' : 'false'}`,
+          ...(brief.collectionScope.maxPages !== undefined
+            ? [`maxPages: ${brief.collectionScope.maxPages}`]
+            : []),
+          ...(brief.collectionScope.singlePageOnly
+            ? [
+                'The user explicitly requires only the first page and no pagination. Do NOT create a next-page loop, pagination stage, or next-batch transition loop; transition_collect opens the entry page once, processes one batch, invokes landing_collect, and clears the transition table.',
+              ]
+            : []),
+          '',
+        ]
+      : []),
     '## Existing workflow',
     existingWorkflowSummary(options.workflow),
     `hasExistingStructure: ${hasExistingStructure ? 'true' : 'false'}`,
@@ -917,7 +976,13 @@ export function buildBlueprintPrompt(
       : [
           '- For full collection goals (a target URL and/or 采集/抓取/爬取/翻页/网页/网站, with no existing workflow structure), use the fixed three-workflow framework:',
           '  1) main（主流程）: start one new collection run only. Clear the result table (keep its schema) with a table_clear stage bound to the result table, then invoke the transition/list collection workflow via one subflow stage with targetWorkflowRole "transition_collect". Main must NOT extract pages and must NOT call the landing workflow directly.',
-          '  2) transition_collect（过渡页/列表页采集流程）: open and iterate entry/transition pages in batches via Playwright, collect rendered transition page HTML, analyze the HTML with an LLM (kind llm_extract) to get one batch of transition records (transition-page fields plus landing URL or data sufficient to construct the landing URL), shape rows, write the batch into the transition table, immediately invoke the landing collection workflow via a subflow stage with targetWorkflowRole "landing_collect", then clear the transition table for this batch; repeat for the next batch.',
+          ...(brief.collectionScope?.singlePageOnly === true
+            ? [
+                '  2) transition_collect（过渡页/列表页采集流程）: user requested ONLY the first page (no pagination). Open the entry/transition page once via Playwright, collect the rendered page HTML, analyze it with an LLM (kind llm_extract) into one batch of transition records, shape rows, write the batch into the transition table, immediately invoke the landing collection workflow via a subflow stage with targetWorkflowRole "landing_collect", then clear the transition table. Do not create pagination stages or next-batch loops.',
+              ]
+            : [
+                '  2) transition_collect（过渡页/列表页采集流程）: open and iterate entry/transition pages in batches via Playwright, collect rendered transition page HTML, analyze the HTML with an LLM (kind llm_extract) to get one batch of transition records (transition-page fields plus landing URL or data sufficient to construct the landing URL), shape rows, write the batch into the transition table, immediately invoke the landing collection workflow via a subflow stage with targetWorkflowRole "landing_collect", then clear the transition table for this batch; repeat for the next batch.',
+              ]),
           '  3) landing_collect（落地页采集流程）: reset the transition table cursor, read one transition row, end traversal when read returns empty/no record; check collected_marker by the unique key (row existence means already collected -> skip); otherwise open the landing page via Playwright using the landing URL or constructible locator data, collect landing HTML, analyze it with an LLM (kind llm_extract) to extract landing fields, merge transition fields and landing fields by the unique key into a complete target record matching the confirmed result schema, write the result table, and write the identifier into the collected_marker table; then loop back to read the next row. Use flow.if true/false branches and connections to form the loop; never read the whole transition table at once.',
           '  For such full collection plans, design the standard three tables:',
           '  - transition（过渡表）: the current batch work queue. Each row holds transition-page fields already extracted from the transition page, plus a landing page URL or data sufficient to construct the landing URL, plus the result unique key/dedup key. It is cleared after each batch and never used as long-term history or collected status.',
@@ -975,6 +1040,7 @@ export function buildBlueprintPrompt(
     '- Data tables: reuse existing task tables when name/role matches and set existingTableId. For new tables set name, role, primaryKey, and typed fields. The runtime will auto-create missing tables and add missing fields.',
     '- Tables and stages must use stable names/ids. Bind table stages with bindings.tableName or bindings.tableId.',
     '- Explicit WebAPI requirements: when PlanningBrief.userConstraints has mustUseWebApi, include an api_call or submit_external stage with bindings.webApiMethodId equal to that exact method id. Never replace it with http_request or browser_request. Do not add extra WebAPI stages otherwise; configured WebAPI methods are optional and must not be treated as required data sources for ordinary website collection.',
+    '- Do not emit duplicate stages for the same responsibility. landing_collect must have at most one collected-marker existence lookup and one condition pair for that check. If Collection scope singlePageOnly is true, transition_collect must not contain any loop or next-batch stage.',
     '- Website collection and browser-session APIs use Playwright. A browser_request stage (Playwright HTTP request) MUST be preceded in the same workflow by a browser_open or browser_collect stage so Playwright opens the page/session first.',
     '- Capability groups: choose only groups needed by each stage from the directory. Use data groups for ordinary shaping instead of script. Use script only for complex logic not expressible by data nodes.',
     '- Do not create custom component stages.',
@@ -1465,6 +1531,7 @@ function makeLandingOnlyStages(
 function makeDefaultCollectionStages(
   tables: BlueprintTable[],
   probe?: EntryProbeReport,
+  scope?: CollectionScope,
 ): BlueprintStage[] {
   const transition = tables.find((table) => table.role === 'transition')
   const result = tables.find((table) => table.role === 'result')
@@ -1594,15 +1661,19 @@ function makeDefaultCollectionStages(
         ? { bindings: transitionBindings }
         : {}),
     },
-    {
-      id: 'transition-loop-next-batch',
-      workflowRole: 'transition_collect',
-      kind: 'loop',
-      title: '继续下一批过渡页，直到全部批次完成',
-      inputs: [],
-      outputs: [],
-      capabilityGroups: ['flow/control', 'data/table'],
-    },
+    ...(scope?.singlePageOnly === true
+      ? []
+      : [
+          {
+            id: 'transition-loop-next-batch',
+            workflowRole: 'transition_collect' as const,
+            kind: 'loop' as const,
+            title: '继续下一批过渡页，直到全部批次完成',
+            inputs: [],
+            outputs: [],
+            capabilityGroups: ['flow/control', 'data/table'],
+          },
+        ]),
     {
       id: 'landing-reset-cursor',
       workflowRole: 'landing_collect',
@@ -1758,14 +1829,65 @@ function stageFingerprint(stage: BlueprintStage): string {
   return `${stage.workflowRole}:${stage.kind}`
 }
 
+function inferCollectionStageBinding(
+  stage: BlueprintStage,
+  tables: readonly BlueprintTable[],
+): BlueprintStage {
+  if (
+    stage.kind !== 'condition' &&
+    stage.kind !== 'table_read' &&
+    stage.kind !== 'table_write' &&
+    stage.kind !== 'table_clear' &&
+    stage.kind !== 'table_cursor'
+  ) {
+    return stage
+  }
+  if (
+    stage.bindings?.tableId !== undefined ||
+    stage.bindings?.tableName !== undefined
+  ) {
+    return stage
+  }
+  const text = `${stage.id} ${stage.title}`.toLowerCase()
+  const table = tables.find((candidate) => {
+    const name = candidate.name.trim().toLowerCase()
+    if (name.length >= 2 && text.includes(name)) return true
+    if (
+      candidate.role === 'collected_marker' &&
+      /(已采集|collected)/iu.test(text)
+    ) {
+      return true
+    }
+    if (candidate.role === 'result' && /(结果表|result)/iu.test(text)) {
+      return true
+    }
+    if (candidate.role === 'transition' && /(过渡表|transition)/iu.test(text)) {
+      return true
+    }
+    return false
+  })
+  if (table === undefined) return stage
+  return {
+    ...stage,
+    bindings: {
+      ...stage.bindings,
+      tableName: table.name,
+      ...(table.existingTableId !== undefined
+        ? { tableId: table.existingTableId }
+        : {}),
+    },
+  }
+}
+
 function mergeCollectionStages(
   normalized: WorkflowBlueprint,
   landingOnly: boolean,
   probe?: EntryProbeReport,
+  scope?: CollectionScope,
 ): void {
   const defaults = landingOnly
     ? makeLandingOnlyStages(normalized.tables, probe)
-    : makeDefaultCollectionStages(normalized.tables, probe)
+    : makeDefaultCollectionStages(normalized.tables, probe, scope)
   const roles: Array<'main' | 'transition_collect' | 'landing_collect'> = landingOnly
     ? ['main', 'landing_collect']
     : ['main', 'transition_collect', 'landing_collect']
@@ -1775,7 +1897,9 @@ function mergeCollectionStages(
       workflow.role,
       normalized.stages
         .filter((stage) => stage.workflowRole === workflow.role)
-        .map(cloneStage),
+        .map((stage) =>
+          inferCollectionStageBinding(cloneStage(stage), normalized.tables),
+        ),
     )
   }
   for (const role of roles) {
@@ -1783,6 +1907,15 @@ function mergeCollectionStages(
       .filter((stage) => stage.workflowRole === role)
       .map(cloneStage)
     let merged = byRole.get(role) ?? []
+    if (role === 'transition_collect' && scope?.singlePageOnly === true) {
+      merged = merged.filter(
+        (stage) =>
+          stage.kind !== 'loop' &&
+          !/(下一批|下一页|翻页|pagination|next\s*page|next\s*batch)/iu.test(
+            `${stage.id} ${stage.title}`,
+          ),
+      )
+    }
     if (role === 'main') {
       if (landingOnly) {
         // Direct landing collection: main calls landing_collect, never transition_collect.
@@ -2033,6 +2166,7 @@ export function normalizeWorkflowBlueprint(
       normalized,
       landingOnly,
       context.brief.entryProbeReport,
+      context.brief.collectionScope,
     )
   }
 
@@ -2463,7 +2597,20 @@ export function validatePlanRequirements(
             node.typeKey.startsWith('browser.playwright.') &&
             !deletedNodeIds.has(node.id),
         )
-      if (!hasPlaywright) {
+      const playwrightHandledElsewhere =
+        context.blueprint !== undefined &&
+        context.workflowRole !== undefined &&
+        context.workflowRole === 'main' &&
+        context.blueprint.stages.some(
+          (stage) =>
+            stage.workflowRole !== context.workflowRole &&
+            (stage.kind === 'browser_open' ||
+              stage.kind === 'browser_collect' ||
+              stage.kind === 'browser_request' ||
+              stage.kind === 'navigation' ||
+              stage.capabilityGroups.some((group) => group.startsWith('browser/'))),
+        )
+      if (!hasPlaywright && !playwrightHandledElsewhere) {
         issues.push(
           'mandatory constraint mustUsePlaywright: website collection or browser-session work must use browser.playwright.* nodes instead of plain http.request',
         )

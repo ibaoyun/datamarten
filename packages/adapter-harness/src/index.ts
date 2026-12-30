@@ -71,6 +71,7 @@ import { createAuthoringTools } from './authoring_tools.ts'
 import { startBootstrapServer } from './bootstrap_server.ts'
 import { HarnessLlmRuntime } from './llm_runtime.ts'
 import { LlmAgentRuntime } from './llm_agent_runtime.ts'
+import { AiDebugRecorder } from './ai_debug.ts'
 import { HarnessMcpRuntime } from './mcp_runtime.ts'
 import { HarnessModelCatalog } from './model_catalog.ts'
 import { createWorkflowTools } from './workflow_tools.ts'
@@ -660,7 +661,12 @@ async function createHostRuntime(
   })
 
   const llmRuntime = new HarnessLlmRuntime(ctx)
-  const plannerRuntime = new LlmAgentRuntime(llmRuntime)
+  const aiDebug = new AiDebugRecorder(dataDir)
+  const plannerRuntime = new LlmAgentRuntime(llmRuntime, {
+    onCall: (record) => {
+      aiDebug.record({ kind: 'planner_call', ...record })
+    },
+  })
   const webApiService = new WebApiService(
     new FileWebApiStore(join(dataDir, 'webapi.json')),
   )
@@ -792,6 +798,7 @@ async function createHostRuntime(
     componentManager,
     memoryStore: taskMemoryStore,
     dataDir,
+    debugRecorder: aiDebug,
     pwProfilesDir,
   })
   const modelCatalog = new HarnessModelCatalog(ctx)

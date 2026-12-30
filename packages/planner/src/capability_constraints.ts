@@ -241,6 +241,35 @@ function collectWorkflowNodes(workflow: unknown): Array<{
   return result
 }
 
+/**
+ * Drop dependencies that point to an existing flow.start node.
+ *
+ * flow.start is already wired automatically; models sometimes copy its real
+ * node id into a first step's dependsOn, which used to cost a full repair
+ * round. Other unknown dependencies remain validation errors.
+ */
+export function normalizePlanDependencies(
+  plan: WorkflowPlan,
+  workflow: unknown,
+): WorkflowPlan {
+  const startIds = new Set(
+    collectWorkflowNodes(workflow)
+      .filter((node) => node.typeKey === 'flow.start')
+      .map((node) => node.id),
+  )
+  if (startIds.size === 0) return plan
+  let changed = false
+  const steps = plan.steps.map((step) => {
+    if (step.dependsOn === undefined) return step
+    const filtered = step.dependsOn.filter((id) => !startIds.has(id))
+    if (filtered.length === step.dependsOn.length) return step
+    changed = true
+    const { dependsOn: _removed, ...rest } = step
+    return filtered.length > 0 ? { ...rest, dependsOn: filtered } : rest
+  })
+  return changed ? { ...plan, steps } : plan
+}
+
 interface ExistingConnection {
   id?: string
   sourceId: string

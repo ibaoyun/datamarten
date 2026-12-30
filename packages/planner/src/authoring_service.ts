@@ -74,6 +74,7 @@ import {
 } from './result_schema.ts'
 import {
   normalizeEntryProbeReport,
+  stripEntryProbeResultCandidate,
   type EntryProbeReport,
 } from './entry_probe.ts'
 
@@ -315,10 +316,14 @@ export class AuthoringService {
         : undefined
     const rawEntryProbeReport =
       input.entryProbeReport ?? input.planningBrief?.entryProbeReport
-    const entryProbeReport =
+    const normalizedEntryProbeReport =
       rawEntryProbeReport !== undefined
         ? normalizeEntryProbeReport(rawEntryProbeReport)
         : undefined
+    const entryProbeReport =
+      normalizedEntryProbeReport !== undefined && resultSchema !== undefined
+        ? stripEntryProbeResultCandidate(normalizedEntryProbeReport)
+        : normalizedEntryProbeReport
     const brief: PlanningBrief =
       input.planningBrief !== undefined
         ? {

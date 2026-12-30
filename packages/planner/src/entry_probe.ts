@@ -324,6 +324,15 @@ function inferFieldTypeFromValue(value: unknown): ResultTableFieldType {
  * Derive a result-table schema candidate from probe fields when the report
  * does not already include one. The user must still confirm it before planning.
  */
+/** Remove the optional probe schema candidate once a result schema is confirmed. */
+export function stripEntryProbeResultCandidate(
+  report: EntryProbeReport,
+): EntryProbeReport {
+  if (report.resultSchemaCandidate === undefined) return report
+  const { resultSchemaCandidate: _candidate, ...rest } = report
+  return rest
+}
+
 export function resultSchemaCandidateFromProbe(
   report: EntryProbeReport,
 ): ResultTableSchema | undefined {

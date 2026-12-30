@@ -18,7 +18,11 @@ import {
   buildPlanningBrief,
   capabilityDirectoryText,
   normalizeEntryProbeReport,
+  normalizePlanDependencies,
+  normalizeWorkflowBlueprint,
+  selectPlannerCandidates,
   validatePlanRequirements,
+  type WorkflowPlan,
 } from '../src/index.ts'
 
 function builtinCatalog(): CapabilityCatalog {
@@ -251,6 +255,216 @@ describe('capability snapshots and presenters', () => {
         (candidate) => candidate.renderedChars > 0,
       ),
     ).toBe(true)
+  })
+
+  it('extracts single-page scope and drops a conflicting probe schema candidate', () => {
+    const report = normalizeEntryProbeReport({
+      entryUrl: 'https://example.com/notices',
+      title: '公告列表',
+      pageRole: 'transition',
+      confidence: 0.9,
+      reasons: ['列表页'],
+      resultSchemaCandidate: {
+        tableName: '结果表',
+        uniqueKey: ['公告ID'],
+        fields: [
+          { name: '公告ID', valueType: 'string' },
+          { name: '额外字段', valueType: 'string' },
+        ],
+      },
+    })
+    const brief = buildPlanningBrief({
+      goal: '采集 https://example.com/notices 的招标公告，只需要采集第一页即可。',
+      resultSchema: {
+        tableName: '结果表',
+        uniqueKey: ['公告ID'],
+        fields: [{ name: '公告ID', valueType: 'string' }],
+      },
+      entryProbeReport: report,
+    })
+    expect(brief.collectionScope).toEqual({
+      paginationAllowed: false,
+      singlePageOnly: true,
+      maxPages: 1,
+    })
+    expect(brief.entryProbeReport?.resultSchemaCandidate).toBeUndefined()
+  })
+
+  it('normalizes single-page collection blueprints and dedupes collected checks', () => {
+    const catalog = builtinCatalog()
+    const brief = buildPlanningBrief({
+      goal: '采集 https://example.com/notices 的公告，只采第一页，不翻页',
+      resultSchema: {
+        tableName: '公告',
+        uniqueKey: ['公告ID'],
+        fields: [{ name: '公告ID', valueType: 'string' }],
+      },
+      entryProbeReport: normalizeEntryProbeReport({
+        entryUrl: 'https://example.com/notices',
+        title: '列表页',
+        pageRole: 'transition',
+        confidence: 0.9,
+        reasons: ['列表页'],
+      }),
+    })
+    const blueprint = normalizeWorkflowBlueprint(
+      {
+        taskType: 'collection',
+        summary: '采集公告',
+        workflows: [
+          { role: 'main', name: '主流程', responsibility: '编排采集' },
+        ],
+        tables: [],
+        stages: [
+          {
+            id: 'transition-next-batch',
+            workflowRole: 'transition_collect',
+            kind: 'loop',
+            title: '继续下一批过渡页',
+            inputs: [],
+            outputs: [],
+            capabilityGroups: ['flow/control'],
+          },
+          {
+            id: 'l-read-collected',
+            workflowRole: 'landing_collect',
+            kind: 'table_read',
+            title: '查询已采集表',
+            inputs: [],
+            outputs: [],
+            capabilityGroups: ['data/table'],
+          },
+          {
+            id: 'l-branch-collected',
+            workflowRole: 'landing_collect',
+            kind: 'condition',
+            title: '已采集则跳过',
+            inputs: [],
+            outputs: [],
+            capabilityGroups: ['flow/control'],
+          },
+        ],
+        assumptions: [],
+        openQuestions: [],
+      },
+      { brief, catalog },
+    )
+    expect(
+      blueprint.stages.some(
+        (stage) => stage.workflowRole === 'transition_collect' && stage.kind === 'loop',
+      ),
+    ).toBe(false)
+    const collectedConditions = blueprint.stages.filter(
+      (stage) =>
+        stage.workflowRole === 'landing_collect' &&
+        stage.kind === 'condition' &&
+        /已采集|collected/iu.test(`${stage.id} ${stage.title}`),
+    )
+    expect(collectedConditions).toHaveLength(1)
+    expect(collectedConditions[0]?.bindings?.tableName).toBe('已采集表')
+  })
+
+  it('selects stage-focused candidates without unrelated capabilities', () => {
+    const catalog = builtinCatalog()
+    const brief = buildPlanningBrief({
+      goal: '采集 https://example.com/notices 的招标公告，只采第一页，不翻页',
+      resultSchema: {
+        tableName: '结果表',
+        uniqueKey: ['公告ID'],
+        fields: [{ name: '公告ID', valueType: 'string' }],
+      },
+      entryProbeReport: normalizeEntryProbeReport({
+        entryUrl: 'https://example.com/notices',
+        title: '列表页',
+        pageRole: 'transition',
+        confidence: 0.9,
+        reasons: ['列表页'],
+      }),
+    })
+    const blueprint = normalizeWorkflowBlueprint(
+      {
+        taskType: 'collection',
+        summary: '采集公告',
+        workflows: [
+          { role: 'main', name: '主流程', responsibility: '编排采集' },
+        ],
+        tables: [],
+        stages: [
+          {
+            id: 'm-close',
+            workflowRole: 'main',
+            kind: 'other',
+            title: '任务结束时关闭 Playwright 浏览器会话',
+            inputs: [],
+            outputs: [],
+            capabilityGroups: ['browser/session'],
+          },
+        ],
+        assumptions: [],
+        openQuestions: [],
+      },
+      { brief, catalog },
+    )
+    const typesFor = (role: 'main' | 'transition_collect' | 'landing_collect') =>
+      selectPlannerCandidates({
+        catalog,
+        brief,
+        blueprint,
+        workflowRole: role,
+      }).map((item) => item.typeKey)
+    const main = typesFor('main')
+    expect(main).toEqual(
+      expect.arrayContaining([
+        'data.table_clear',
+        'workflow.run',
+        'browser.playwright.close',
+      ]),
+    )
+    for (const role of ['main', 'transition_collect', 'landing_collect'] as const) {
+      const types = typesFor(role)
+      expect(types.some((key) => key.startsWith('ffmpeg.'))).toBe(false)
+      expect(types).not.toContain('markitdown.convert')
+      expect(types.some((key) => key.startsWith('component.'))).toBe(false)
+    }
+    expect(typesFor('transition_collect')).toEqual(
+      expect.arrayContaining([
+        'browser.playwright.open',
+        'browser.playwright.get_element_html',
+        'llm.complete',
+        'data.table_write',
+        'workflow.run',
+      ]),
+    )
+    expect(typesFor('landing_collect')).toEqual(
+      expect.arrayContaining([
+        'data.table_cursor_reset',
+        'data.table_read',
+        'data.table_query',
+        'browser.playwright.get_element_html',
+        'llm.complete',
+        'data.table_write',
+      ]),
+    )
+  })
+
+  it('ignores flow.start ids in dependsOn during normalization', () => {
+    const plan: WorkflowPlan = {
+      goal: 'x',
+      summary: 'x',
+      steps: [
+        {
+          id: 'first',
+          title: 'first',
+          typeKey: 'data.table_clear',
+          reason: 'x',
+          dependsOn: ['start-node'],
+        },
+      ],
+    }
+    const normalized = normalizePlanDependencies(plan, {
+      nodes: [{ id: 'start-node', typeKey: 'flow.start' }],
+    })
+    expect(normalized.steps[0]?.dependsOn).toBeUndefined()
   })
 
   it('keeps planning trace metadata compact for collection blueprints', () => {

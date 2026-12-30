@@ -41,6 +41,7 @@ import {
   type EntryProbeReport,
 } from './entry_probe.ts'
 import { AuthoringPolicy, WorkflowPolicy } from './authoring_policy.ts'
+import { normalizePlanDependencies } from './capability_constraints.ts'
 
 export * from './schema.ts'
 export * from './plan_commands.ts'
@@ -251,6 +252,14 @@ export function buildPlannerPrompt(
               ? ` (method=${constraint.methodName})`
               : ''),
         )),
+    ...(brief.collectionScope !== undefined
+      ? [
+          `collectionScope: paginationAllowed=${brief.collectionScope.paginationAllowed ? 'true' : 'false'}, singlePageOnly=${brief.collectionScope.singlePageOnly ? 'true' : 'false'}` +
+            (brief.collectionScope.maxPages !== undefined
+              ? `, maxPages=${brief.collectionScope.maxPages}`
+              : ''),
+        ]
+      : []),
     '',
     ...(options.blueprint !== undefined
       ? [
@@ -381,6 +390,11 @@ export function buildPlannerPrompt(
     '',
     '## Rules',
     '- Follow the Workflow blueprint as the structural source of truth: implement its workflow roles, table design, ordered stages, bindings, and capability groups rather than inventing a different structure.',
+    ...(brief.collectionScope?.singlePageOnly === true
+      ? [
+          '- collectionScope.singlePageOnly=true: process only the first entry page once; do not add pagination or next-batch loop steps in transition_collect.',
+        ]
+      : []),
     '- Task memory entries are user-confirmed rules: follow them unless the current user goal explicitly overrides them.',
     '- When Current workflow role is set, plan only blueprint stages whose workflowRole matches that role. Do not copy other workflows\' stages into this workflow; use workflow.run with the target workflowId for subflow stages.',
     '- Mandatory constraints in the Planning brief are non-negotiable. If mustUseWebApi is listed, the plan MUST include an api.method step whose input.method is that exact method id, and must never replace it with http.request or browser.playwright.request.',
@@ -519,7 +533,7 @@ export function buildPlannerPrompt(
     '  in the script.run node. Do not use one script to fetch, parse, and write',
     '  data when HTTP/PW request, parsing, and table nodes can compose it.',
     '- Keep each step focused and explain why the capability fits.',
-    '- Reference earlier steps through dependsOn with plan-local step ids.',
+    '- Reference earlier steps through dependsOn with plan-local step ids only; never put existing workflow node ids in dependsOn. flow.start is connected automatically and must not appear in dependsOn.',
     '- Literal loops use step.repeat with count or items; the runtime expands',
     '  them into explicit steps. Use {{item}} and {{index}} in input values.',
     '  Prefer repeat or existing collection-processing nodes. Use a script step',
@@ -815,11 +829,12 @@ export async function planWorkflow(
     ...(options.model !== undefined ? { model: options.model } : {}),
   })
 
-  const plan = parseWorkflowPlan(
+  const parsedPlan = parseWorkflowPlan(
     result.structured !== undefined
       ? JSON.stringify(result.structured)
       : result.text,
   )
+  const plan = normalizePlanDependencies(parsedPlan, options.workflow)
   const validation = {
     allowedTypeKeys: new Set(candidates.map((item) => item.typeKey)),
     knownTypeKeys: new Set(

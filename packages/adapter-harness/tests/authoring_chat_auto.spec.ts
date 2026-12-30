@@ -943,9 +943,9 @@ describe('Harness authoring chat auto apply', () => {
       assumptions: [],
       openQuestions: [],
     })
-    const collectionPlanJson = JSON.stringify({
+    const transitionPlanJson = JSON.stringify({
       goal: '采集公告',
-      summary: '写出并遍历过渡表，采集结果并登记已采集。',
+      summary: '写入并清空过渡表。',
       steps: [
         {
           id: 'open',
@@ -967,6 +967,40 @@ describe('Harness authoring chat auto apply', () => {
           typeKey: 'data.table_clear',
           reason: '本批采集后清空过渡表。',
           input: { table: '过渡表' },
+        },
+      ],
+    })
+    const landingPlanJson = JSON.stringify({
+      goal: '采集公告',
+      summary: '遍历过渡表并写入结果表和已采集表。',
+      steps: [
+        {
+          id: 'reset-cursor',
+          title: '重置过渡表游标',
+          typeKey: 'data.table_cursor_reset',
+          reason: '遍历过渡表。',
+          input: { table: '过渡表' },
+        },
+        {
+          id: 'read-transition',
+          title: '读取一条过渡记录',
+          typeKey: 'data.table_read',
+          reason: '逐条处理。',
+          input: { table: '过渡表', moveCursor: true },
+        },
+        {
+          id: 'collect-html',
+          title: '获取详情页 HTML',
+          typeKey: 'browser.playwright.get_element_html',
+          reason: '读取详情页。',
+          input: { selector: ['html'] },
+        },
+        {
+          id: 'query-collected',
+          title: '查询已采集表',
+          typeKey: 'data.table_query',
+          reason: '判断是否已采集。',
+          input: { table: '已采集表', conditions: [] },
         },
         {
           id: 'write-result',
@@ -992,27 +1026,12 @@ describe('Harness authoring chat auto apply', () => {
             autoAddFields: false,
           },
         },
-        {
-          id: 'reset-cursor',
-          title: '重置过渡表游标',
-          typeKey: 'data.table_cursor_reset',
-          reason: '遍历过渡表。',
-          input: { table: '过渡表' },
-        },
-        {
-          id: 'read-transition',
-          title: '读取一条过渡记录',
-          typeKey: 'data.table_read',
-          reason: '逐条处理。',
-          input: { table: '过渡表', moveCursor: true },
-        },
-        {
-          id: 'query-collected',
-          title: '查询已采集表',
-          typeKey: 'data.table_query',
-          reason: '判断是否已采集。',
-          input: { table: '已采集表', conditions: [] },
-        },
+      ],
+    })
+    const mainPlanJson = JSON.stringify({
+      goal: '采集公告',
+      summary: '主流程清空结果表。',
+      steps: [
         {
           id: 'clear-result',
           title: '清空结果表',
@@ -1049,11 +1068,9 @@ describe('Harness authoring chat auto apply', () => {
       }),
       toolCall('call-plan', 'dm_chat_plan', { goal: '采集公告' }),
       collectionBlueprintJson,
-      collectionPlanJson,
-      collectionPlanJson,
-      collectionPlanJson,
-      collectionPlanJson,
-      collectionPlanJson,
+      transitionPlanJson,
+      landingPlanJson,
+      mainPlanJson,
       '已完成。',
     ])
     const info = await chat.create(task.id, task.activeWorkflowId!)
