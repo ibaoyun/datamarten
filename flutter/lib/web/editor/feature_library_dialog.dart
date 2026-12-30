@@ -258,7 +258,7 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
       backgroundColor: const Color(0xFF0D1117),
       insetPadding: const EdgeInsets.all(24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1320, maxHeight: 780),
+        constraints: const BoxConstraints(maxWidth: 1680, maxHeight: 820),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -268,16 +268,21 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SizedBox(width: 330, child: _buildListPanel()),
+                  if (_aiOpen)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+                      child: FeatureLibraryChatPanel(
+                        api: widget.api,
+                        onFeaturesChanged: () => unawaited(_reloadFromAi()),
+                        onClose: () => setState(() => _aiOpen = false),
+                      ),
+                    ),
+                  SizedBox(
+                    width: _aiOpen ? 300 : 330,
+                    child: _buildListPanel(),
+                  ),
                   const VerticalDivider(width: 1, color: Color(0xFF30363D)),
                   Expanded(child: _buildEditorPanel()),
-                  if (_aiOpen) ...[
-                    FeatureLibraryChatPanel(
-                      api: widget.api,
-                      onFeaturesChanged: () => unawaited(_reloadFromAi()),
-                      onClose: () => setState(() => _aiOpen = false),
-                    ),
-                  ],
                 ],
               ),
             ),
