@@ -23,6 +23,7 @@ export default defineConfig({
       '@datamarten/core',
       '@datamarten/dataset',
       '@datamarten/executors',
+      '@datamarten/feature-library',
       '@datamarten/planner',
       '@datamarten/service',
       '@datamarten/storage',
