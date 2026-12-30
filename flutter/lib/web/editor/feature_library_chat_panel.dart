@@ -30,12 +30,10 @@ class FeatureLibraryChatPanel extends StatefulWidget {
     super.key,
     required this.api,
     required this.onFeaturesChanged,
-    this.onClose,
   });
 
   final DataMartenApi api;
   final VoidCallback onFeaturesChanged;
-  final VoidCallback? onClose;
 
   @override
   State<FeatureLibraryChatPanel> createState() =>
@@ -515,13 +513,6 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
             icon: const Icon(Icons.add_comment_outlined, size: 16),
             visualDensity: VisualDensity.compact,
           ),
-          if (widget.onClose != null)
-            IconButton(
-              tooltip: '关闭面板（会话保留）',
-              onPressed: widget.onClose,
-              icon: const Icon(Icons.close, size: 16),
-              visualDensity: VisualDensity.compact,
-            ),
         ],
       ),
     );

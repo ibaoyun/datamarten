@@ -30,7 +30,6 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
   bool _loading = true;
   bool _saving = false;
   bool _dirty = false;
-  bool _aiOpen = false;
   String? _error;
 
   @override
@@ -268,19 +267,14 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (_aiOpen)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
-                      child: FeatureLibraryChatPanel(
-                        api: widget.api,
-                        onFeaturesChanged: () => unawaited(_reloadFromAi()),
-                        onClose: () => setState(() => _aiOpen = false),
-                      ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+                    child: FeatureLibraryChatPanel(
+                      api: widget.api,
+                      onFeaturesChanged: () => unawaited(_reloadFromAi()),
                     ),
-                  SizedBox(
-                    width: _aiOpen ? 300 : 330,
-                    child: _buildListPanel(),
                   ),
+                  SizedBox(width: 300, child: _buildListPanel()),
                   const VerticalDivider(width: 1, color: Color(0xFF30363D)),
                   Expanded(child: _buildEditorPanel()),
                 ],
@@ -327,11 +321,6 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
             onPressed: _exportDatabase,
             icon: const Icon(Icons.file_download_outlined, size: 16),
             label: const Text('导出数据库'),
-          ),
-          TextButton.icon(
-            onPressed: () => setState(() => _aiOpen = !_aiOpen),
-            icon: const Icon(Icons.auto_awesome, size: 16),
-            label: Text(_aiOpen ? '关闭 AI 管理' : 'AI 管理'),
           ),
           IconButton(
             tooltip: '关闭',
