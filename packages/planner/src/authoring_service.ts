@@ -137,6 +137,7 @@ export interface AuthoringPlanSubplan {
   attempts: RepairAttempt[]
   previewDiff: WorkflowDiff
   previewDiffText: string
+  capabilityTrace?: import('./planning_session.ts').PlanningTrace
 }
 
 export interface AuthoringPlanSession {
@@ -160,6 +161,8 @@ export interface AuthoringPlanSession {
   blueprint?: WorkflowBlueprint
   /** Present when one blueprint created/planned multiple workflows. */
   subplans?: AuthoringPlanSubplan[]
+  /** Capability snapshot and candidate cards used for the primary plan. */
+  capabilityTrace?: import('./planning_session.ts').PlanningTrace
   createdWorkflowIds?: string[]
   createdTableIds?: string[]
 }
@@ -268,6 +271,7 @@ export class AuthoringService {
     const targetHasExistingStructure = Object.values(targetWorkflow.nodes).some(
       (node) => node.typeKey !== 'flow.start',
     )
+    const capabilitySnapshot = this.options.catalog.snapshot()
     const initialTables = await this.options.service
       .listTaskTables(input.taskId)
       .catch(() => [] as TaskTableInfo[])
@@ -334,7 +338,7 @@ export class AuthoringService {
         : await generateWorkflowBlueprint(
             {
               goal: input.goal,
-              catalog: this.options.catalog,
+              catalog: capabilitySnapshot,
               runtime: this.options.runtime,
               workflow: initialReadModel,
               hasExistingStructure: targetHasExistingStructure,
@@ -361,7 +365,7 @@ export class AuthoringService {
       input.blueprint ?? blueprintResult!.blueprint,
       {
         brief,
-        catalog: this.options.catalog,
+        catalog: capabilitySnapshot,
         hasExistingStructure: targetHasExistingStructure,
       },
     )
@@ -481,7 +485,7 @@ export class AuthoringService {
         )
         const result = await planWorkflowWithRepair({
           goal: input.goal,
-          catalog: this.options.catalog,
+          catalog: capabilitySnapshot,
           runtime: this.options.runtime,
           nodeTypes: this.options.nodeTypes,
           domainWorkflow: domainWorkflow as Workflow,
@@ -542,6 +546,9 @@ export class AuthoringService {
           attempts: result.attempts,
           previewDiff,
           previewDiffText: renderWorkflowDiff(previewDiff),
+          ...(result.capabilityTrace !== undefined
+            ? { capabilityTrace: result.capabilityTrace }
+            : {}),
         })
       }
       if (subplans.length === 0) {
@@ -565,6 +572,9 @@ export class AuthoringService {
         previewDiffText: primary.previewDiffText,
         createdAt: new Date().toISOString(),
         blueprint,
+        ...(primary.capabilityTrace !== undefined
+          ? { capabilityTrace: primary.capabilityTrace }
+          : {}),
         ...(subplans.length > 1 ? { subplans } : {}),
         ...(createdWorkflowIds.length > 0 ? { createdWorkflowIds } : {}),
         ...(tableRollback.createdTableIds.length > 0

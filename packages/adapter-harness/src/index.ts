@@ -19,8 +19,8 @@ import {
   type ComponentAdminApi,
 } from '@datamarten/adapter-standalone'
 import {
+  BuiltinCapabilityProvider,
   createBuiltinNodeUpgrades,
-  registerBuiltinNodes,
 } from '@datamarten/builtin'
 import { CapabilityCatalog } from '@datamarten/catalog'
 import type {
@@ -28,11 +28,11 @@ import type {
   LlmRuntime,
 } from '@datamarten/contracts'
 import {
+  CapabilityRegistry,
   createNodeInstance,
   DATAMARTEN_VERSION,
   GLOBAL_MEMORY_TASK_ID,
   kernelInfo,
-  NodeTypeRegistry,
   type RememberTaskMemoryInput,
 } from '@datamarten/core'
 import { TaskTableProvider } from '@datamarten/dataset'
@@ -601,8 +601,9 @@ async function createHostRuntime(
   componentManager: ComponentManager
   refreshComponents: () => Promise<void>
 }> {
-  const capabilities = new NodeTypeRegistry()
-  registerBuiltinNodes(capabilities)
+  const capabilities = new CapabilityRegistry()
+  capabilities.registerProvider(new BuiltinCapabilityProvider())
+  await capabilities.refreshProviders()
   const catalog = new CapabilityCatalog(capabilities)
 
   // Tool calls must not expose agent.run recursively, so this registry omits

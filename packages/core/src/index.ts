@@ -6,6 +6,7 @@
  */
 
 export * from './domain/index.ts'
+export * from './capability/index.ts'
 export * from './persistence/index.ts'
 export * from './read_model/index.ts'
 export * from './editing/index.ts'

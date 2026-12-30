@@ -8,9 +8,12 @@
  */
 
 import { z } from 'zod'
-import type {
-  CapabilityCatalog,
-  CapabilityGroupSummary,
+import {
+  BlueprintDirectoryPresenter,
+  BlueprintDirectoryRenderer,
+  CapabilitySnapshot,
+  type CapabilityCatalog,
+  type CapabilityGroupSummary,
 } from '@datamarten/catalog'
 import type { AgentRuntime, AgentRunResult } from '@datamarten/contracts'
 import {
@@ -691,15 +694,11 @@ export function buildPlanningBrief(options: PlanningBriefOptions): PlanningBrief
 
 /** Render the compact capability directory for blueprint prompts. */
 export function capabilityDirectoryText(catalog: CapabilityCatalog): string {
-  return catalog
-    .groups()
-    .map(
-      (group) =>
-        `- ${group.category}: ${group.subcategories
-          .map((subgroup) => `${group.category}/${subgroup.subcategory}(${subgroup.count})`)
-          .join(', ')}`,
-    )
-    .join('\n')
+  const snapshot =
+    catalog instanceof CapabilitySnapshot ? catalog : catalog.snapshot()
+  return new BlueprintDirectoryRenderer().render(
+    new BlueprintDirectoryPresenter().present(snapshot),
+  )
 }
 
 function workflowIdFrom(workflow: unknown): string | undefined {
@@ -2248,7 +2247,17 @@ export async function generateWorkflowBlueprint(
   options: BlueprintGenerationOptions,
   brief: PlanningBrief = buildPlanningBrief(options),
 ): Promise<BlueprintGenerationResult> {
-  const prompt = buildBlueprintPrompt(options, brief)
+  const catalog =
+    options.catalog instanceof CapabilitySnapshot
+      ? options.catalog
+      : options.catalog.snapshot()
+  const prompt = buildBlueprintPrompt(
+    {
+      ...options,
+      catalog,
+    },
+    brief,
+  )
   const result: AgentRunResult = await options.runtime.run({
     prompt,
     outputSchema: WORKFLOW_BLUEPRINT_JSON_SCHEMA,
@@ -2264,7 +2273,7 @@ export async function generateWorkflowBlueprint(
   )
   const blueprint = normalizeWorkflowBlueprint(parsed, {
     brief,
-    catalog: options.catalog,
+    catalog,
     ...(options.hasExistingStructure !== undefined
       ? { hasExistingStructure: options.hasExistingStructure }
       : {}),
@@ -2372,109 +2381,6 @@ export function scopePlanningBrief(
     return true
   })
   return { ...brief, userConstraints: scopedConstraints }
-}
-
-/** Select only the capabilities needed by the brief/blueprint plus light search. */
-export function selectPlannerCandidates(options: {
-  catalog: CapabilityCatalog
-  brief: PlanningBrief
-  blueprint?: WorkflowBlueprint
-  workflowRole?: BlueprintWorkflowRole
-  workflow?: unknown
-  maxCandidates?: number
-}): import('@datamarten/catalog').CapabilitySummary[] {
-  const { catalog } = options
-  const known = new Map(catalog.list().map((item) => [item.typeKey, item]))
-  const selected = new Map<string, import('@datamarten/catalog').CapabilitySummary>()
-  const relevantBlueprint =
-    options.blueprint !== undefined && options.workflowRole !== undefined
-      ? {
-          ...options.blueprint,
-          stages: options.blueprint.stages.filter(
-            (stage) => stage.workflowRole === options.workflowRole,
-          ),
-        }
-      : options.blueprint
-  const groups = new Set(
-    relevantBlueprint !== undefined
-      ? groupsForBlueprint(relevantBlueprint)
-      : groupsForBrief(options.brief),
-  )
-  const webApiRequired =
-    groups.has('network/api') ||
-    options.brief.userConstraints.some(
-      (constraint) => constraint.kind === 'mustUseWebApi',
-    ) ||
-    existingNodeTypes(options.workflow).some(
-      (typeKey) => typeKey === 'api.method',
-    )
-  const add = (typeKey: string): void => {
-    if (typeKey === 'api.plugin') return
-    if (typeKey === 'api.method' && !webApiRequired) return
-    const summary = known.get(typeKey)
-    if (summary !== undefined && !selected.has(typeKey)) selected.set(typeKey, summary)
-  }
-  const addGroup = (group: string): void => {
-    const [category, subcategory] = group.split('/', 2)
-    if (category === undefined || subcategory === undefined) return
-    for (const summary of catalog.search({ category, subcategory, limit: 200 })) {
-      add(summary.typeKey)
-    }
-  }
-
-  // Core flow/fallback capabilities only; never dump whole categories.
-  for (const typeKey of [
-    'flow.if',
-    'flow.exception',
-    'workflow.run',
-    'script.run',
-  ]) {
-    add(typeKey)
-  }
-  const searchText = `${options.brief.goal}\n${options.brief.userConstraints
-    .map((constraint) => `${constraint.providerName ?? ''} ${constraint.methodName ?? ''}`)
-    .join(' ')}`.trim()
-  for (const candidate of catalog.search({
-    text: searchText,
-    limit: options.maxCandidates ?? 10,
-  })) {
-    add(candidate.typeKey)
-  }
-  for (const group of groups) addGroup(group)
-  if (
-    options.brief.userConstraints.some(
-      (constraint) => constraint.kind === 'mustUseWebApi',
-    )
-  ) {
-    add('api.method')
-  }
-  if (
-    options.brief.userConstraints.some(
-      (constraint) => constraint.kind === 'mustUsePlaywright',
-    )
-  ) {
-    addGroup('browser/session')
-    addGroup('browser/navigation')
-  }
-  for (const typeKey of existingNodeTypes(options.workflow)) add(typeKey)
-  return [...selected.values()]
-}
-
-function existingNodeTypes(workflow: unknown): string[] {
-  if (workflow === null || typeof workflow !== 'object') return []
-  const rawNodes = (workflow as { nodes?: unknown }).nodes
-  const nodes = Array.isArray(rawNodes)
-    ? rawNodes
-    : rawNodes !== null && typeof rawNodes === 'object'
-      ? Object.values(rawNodes)
-      : []
-  const types = new Set<string>()
-  for (const raw of nodes) {
-    if (raw === null || typeof raw !== 'object') continue
-    const typeKey = (raw as { typeKey?: unknown }).typeKey
-    if (typeof typeKey === 'string' && typeKey.length > 0) types.add(typeKey)
-  }
-  return [...types]
 }
 
 export interface PlanRequirementContext {

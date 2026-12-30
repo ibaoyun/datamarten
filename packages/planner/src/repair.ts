@@ -76,6 +76,7 @@ export interface PlanRepairResult {
   batch: PlanCommandBatch
   attempts: RepairAttempt[]
   usage?: PlannerUsage
+  capabilityTrace?: import('./planning_session.ts').PlanningTrace
 }
 
 /** Final repair failure carrying every attempted round. */
@@ -166,9 +167,11 @@ export async function planWorkflowWithRepair(
     planningBrief: brief,
     blueprint,
   }
-  const { prompt: plannerPrompt, candidates } = buildPlannerPrompt(
-    effectiveOptions,
-  )
+  const {
+    prompt: plannerPrompt,
+    candidates,
+    trace: capabilityTrace,
+  } = buildPlannerPrompt(effectiveOptions)
   const runIssues = (options.contextIssues ?? []).filter(
     (issue) => issue.trim().length > 0,
   )
@@ -349,6 +352,7 @@ export async function planWorkflowWithRepair(
         batch,
         attempts,
         ...(usage !== undefined ? { usage } : {}),
+        capabilityTrace,
       }
     }
 

@@ -6,7 +6,11 @@
  * mutate a workflow. WP5.4 turns a plan into command batches.
  */
 
-import type { CapabilityCatalog, CapabilitySummary } from '@datamarten/catalog'
+import {
+  CapabilitySnapshot,
+  type CapabilityCatalog,
+  type CapabilitySummary,
+} from '@datamarten/catalog'
 import type { AgentRuntime } from '@datamarten/contracts'
 import {
   renderTaskMemoryPrompt,
@@ -23,12 +27,15 @@ import {
   buildPlanningBrief,
   generateWorkflowBlueprint,
   scopePlanningBrief,
-  selectPlannerCandidates,
   validatePlanRequirements,
   type BlueprintWorkflowRole,
   type PlanningBrief,
   type WorkflowBlueprint,
 } from './blueprint.ts'
+import {
+  PlanningSession,
+  type PlanningTrace,
+} from './planning_session.ts'
 import {
   probeExpectsLandingOnly,
   type EntryProbeReport,
@@ -116,52 +123,12 @@ export interface PlanWorkflowOptions {
   signal?: AbortSignal
 }
 
-/** Compress a capability description while preserving input/output field names. */
-function compactCapabilityDescription(raw: string): string {
-  const lines = raw.split('\n')
-  const out: string[] = []
-  for (const line of lines) {
-    if (out.length === 0) {
-      out.push(line)
-      continue
-    }
-    if (
-      line.startsWith('Group:') ||
-      line.startsWith('When not to use:') ||
-      line.startsWith('Properties:') ||
-      line.startsWith('Side effects:') ||
-      line.startsWith('Tags:') ||
-      line.startsWith('Example:')
-    ) {
-      continue
-    }
-    if (line.startsWith('When to use:')) {
-      out.push(line.slice(0, 160))
-      continue
-    }
-    if (line.startsWith('Input:') || line.startsWith('Output:')) {
-      const stripped = line
-        .replace(/\s*\[[^\]]*\]/gu, '')
-        .replace(/\s+/gu, ' ')
-        .trim()
-      const limit = line.startsWith('Input:') ? 620 : 260
-      out.push(
-        stripped.length > limit ? `${stripped.slice(0, limit)}…` : stripped,
-      )
-      continue
-    }
-    if (out.length === 1) {
-      out.push(line.slice(0, 180))
-    }
-  }
-  return out.join('\n')
-}
-
 export interface PlannerResult {
   plan: WorkflowPlan
   candidates: CapabilitySummary[]
   text: string
   sessionId?: string
+  capabilityTrace?: PlanningTrace
   usage?: {
     inputTokens?: number
     outputTokens?: number
@@ -189,7 +156,11 @@ export function buildPlannerPrompt(
     | 'blueprintWorkflowRole'
     | 'taskMemories'
   >,
-): { prompt: string; candidates: CapabilitySummary[] } {
+): {
+  prompt: string
+  candidates: CapabilitySummary[]
+  trace: PlanningTrace
+} {
   const analysisText = options.analysis?.trim() ?? ''
   const currentWorkflowId = readWorkflowId(options.workflow)
   const memoryText = renderTaskMemoryPrompt(options.taskMemories, {
@@ -208,10 +179,16 @@ export function buildPlannerPrompt(
       : rawBrief
   const entryProbe = brief.entryProbeReport
   const landingOnly = probeExpectsLandingOnly(entryProbe)
-  const candidates = selectPlannerCandidates({
-    catalog: options.catalog,
+  const snapshot =
+    options.catalog instanceof CapabilitySnapshot
+      ? options.catalog
+      : options.catalog.snapshot()
+  const session = new PlanningSession({
+    snapshot,
     brief,
-    ...(options.blueprint !== undefined ? { blueprint: options.blueprint } : {}),
+    ...(options.blueprint !== undefined
+      ? { blueprint: options.blueprint }
+      : {}),
     ...(options.blueprintWorkflowRole !== undefined
       ? { workflowRole: options.blueprintWorkflowRole }
       : {}),
@@ -220,14 +197,8 @@ export function buildPlannerPrompt(
       ? { maxCandidates: options.maxCandidates }
       : {}),
   })
-
-  const capabilityText = candidates
-    .map((candidate) =>
-      compactCapabilityDescription(
-        options.catalog.describe(candidate.typeKey),
-      ),
-    )
-    .join('\n\n')
+  const candidates = [...session.candidates]
+  const capabilityText = session.buildCapabilitySection()
 
   const workflowText =
     options.workflow === undefined
@@ -631,7 +602,7 @@ export function buildPlannerPrompt(
     JSON.stringify(WORKFLOW_PLAN_JSON_SCHEMA),
   ].join('\n')
 
-  return { prompt, candidates }
+  return { prompt, candidates, trace: session.trace }
 }
 
 interface WorkflowNodeSummary {
@@ -898,7 +869,7 @@ export async function planWorkflow(
     options.blueprintWorkflowRole !== undefined
       ? scopePlanningBrief(brief, blueprint, options.blueprintWorkflowRole)
       : brief
-  const { prompt, candidates } = buildPlannerPrompt({
+  const { prompt, candidates, trace } = buildPlannerPrompt({
     ...options,
     planningBrief: scopedBrief,
     blueprint,
@@ -947,6 +918,7 @@ export async function planWorkflow(
     plan: expanded,
     candidates,
     text: result.text,
+    capabilityTrace: trace,
     ...(result.sessionId !== undefined ? { sessionId: result.sessionId } : {}),
     ...(usage !== undefined ? { usage } : {}),
   }

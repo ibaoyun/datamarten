@@ -6,9 +6,12 @@
  */
 
 import { join } from 'node:path'
-import { registerBuiltinNodes, seedExampleWorkflow } from '@datamarten/builtin'
+import {
+  BuiltinCapabilityProvider,
+  seedExampleWorkflow,
+} from '@datamarten/builtin'
 import { TaskTableProvider } from '@datamarten/dataset'
-import { NodeTypeRegistry } from '@datamarten/core'
+import { CapabilityRegistry, type NodeTypeRegistry } from '@datamarten/core'
 import {
   createBuiltinExecutorRegistry,
   type NodeExecutorRegistry,
@@ -57,8 +60,9 @@ export async function createRuntime(
     ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
   })
   const dataDir = paths.dataDir
-  const capabilities = new NodeTypeRegistry()
-  registerBuiltinNodes(capabilities)
+  const capabilities = new CapabilityRegistry()
+  capabilities.registerProvider(new BuiltinCapabilityProvider())
+  await capabilities.refreshProviders()
 
   const store = new FileTaskDocumentStore(dataDir)
   const resolveTaskDir = (taskId: string): Promise<string> =>

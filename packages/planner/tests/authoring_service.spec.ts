@@ -224,6 +224,8 @@ describe('AuthoringService', () => {
     expect(plan.expectedRevision).toBe(0)
     expect(plan.previewDiff.nodesAdded).toHaveLength(2)
     expect(plan.previewDiffText).toContain('+ node')
+    expect(plan.capabilityTrace?.snapshotRevision).toMatch(/^r/)
+    expect(plan.capabilityTrace?.candidates.length).toBeGreaterThan(0)
 
     const before = await service.getWorkflow(taskId, workflowId)
     expect(before.nodes).toEqual([])
