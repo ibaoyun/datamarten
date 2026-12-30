@@ -865,6 +865,8 @@ export function planToCommandBatch(
     })
   }
 
+  normalizeAndAutoConnect(plan, options, commands, connectionIds)
+
   issues.push(
     ...validateCommands(options.workflow, commands, {
       revision: options.revision ?? 0,
@@ -872,6 +874,149 @@ export function planToCommandBatch(
     }),
   )
   return { commands, nodeIds, connectionIds, issues }
+}
+
+function connectionEdgeKey(connection: {
+  sourceId: string
+  sourceSlotId?: string
+  targetId: string
+  targetSlotId?: string
+}): string {
+  return [
+    connection.sourceId,
+    connection.sourceSlotId ?? 'out',
+    connection.targetId,
+    connection.targetSlotId ?? 'in',
+  ].join('\u0000')
+}
+
+/**
+ * Deduplicate connection commands and ensure a non-empty workflow's existing
+ * flow.start node is connected to its root executable node(s).
+ */
+function normalizeAndAutoConnect(
+  plan: WorkflowPlan,
+  options: PlanCommandOptions,
+  commands: EditCommand[],
+  connectionIds: string[],
+): void {
+  const existingConnections = new Map(
+    Object.values(options.workflow.connections).map((connection) => [
+      connection.id,
+      connection,
+    ]),
+  )
+  const edgeSet = new Set(
+    [...existingConnections.values()].map((connection) =>
+      connectionEdgeKey(connection),
+    ),
+  )
+  const filtered: EditCommand[] = []
+  const emittedConnectionIds = new Set<string>()
+  for (const command of commands) {
+    if (command.op === 'disconnect') {
+      const existing = existingConnections.get(command.connectionId)
+      if (existing !== undefined) {
+        edgeSet.delete(connectionEdgeKey(existing))
+      }
+      filtered.push(command)
+      continue
+    }
+    if (command.op === 'connect') {
+      const key = connectionEdgeKey(command.connection)
+      if (edgeSet.has(key)) continue
+      edgeSet.add(key)
+      emittedConnectionIds.add(command.connection.id)
+      filtered.push(command)
+      continue
+    }
+    filtered.push(command)
+  }
+  commands.length = 0
+  commands.push(...filtered)
+  connectionIds.length = 0
+  connectionIds.push(...[...emittedConnectionIds])
+
+  const hasNodeChange = plan.steps.some(
+    (step) => (step.action ?? 'add') !== 'delete',
+  )
+  if (!hasNodeChange) return
+
+  const finalNodes = new Map<string, string>(
+    Object.entries(options.workflow.nodes).map(([id, node]) => [
+      id,
+      node.typeKey,
+    ]),
+  )
+  const finalConnections = new Map(
+    Object.values(options.workflow.connections).map((connection) => [
+      connection.id,
+      connection,
+    ]),
+  )
+  for (const command of commands) {
+    if (command.op === 'add_node') {
+      finalNodes.set(command.node.id, command.node.typeKey)
+    } else if (command.op === 'delete_node') {
+      finalNodes.delete(command.nodeId)
+    } else if (command.op === 'connect') {
+      finalConnections.set(command.connection.id, command.connection)
+    } else if (command.op === 'disconnect') {
+      finalConnections.delete(command.connectionId)
+    }
+  }
+  const startNodes = [...finalNodes.entries()].filter(
+    ([, typeKey]) => typeKey === 'flow.start',
+  )
+  if (startNodes.length !== 1 || finalNodes.size <= 1) return
+  const startId = startNodes[0]![0]
+  const outgoing = [...finalConnections.values()].some(
+    (connection) =>
+      connection.sourceId === startId && connection.targetId !== startId,
+  )
+  if (outgoing) return
+  const touchesStart = (plan.connections ?? []).some((edit) => {
+    if (edit.action !== 'disconnect') return false
+    if (edit.sourceNodeId === startId) return true
+    if (edit.connectionId === undefined) return false
+    return (
+      options.workflow.connections[edit.connectionId]?.sourceId === startId
+    )
+  })
+  if (touchesStart) return
+  const incoming = new Set(
+    [...finalConnections.values()].map((connection) => connection.targetId),
+  )
+  const roots = [...finalNodes.keys()].filter(
+    (id) => id !== startId && !incoming.has(id),
+  )
+  const startType = options.nodeTypes.get('flow.start')
+  for (const rootId of roots) {
+    const rootTypeKey = finalNodes.get(rootId)
+    if (rootTypeKey === undefined) continue
+    const rootType = options.nodeTypes.get(rootTypeKey)
+    const id = uniqueConnectionId(
+      `c-${sanitize(startId)}-${sanitize(rootId)}`,
+      [
+        ...Object.keys(options.workflow.connections),
+        ...connectionIds,
+        ...commands
+          .filter((command) => command.op === 'connect')
+          .map((command) => command.connection.id),
+      ],
+    )
+    commands.push({
+      op: 'connect',
+      connection: {
+        id,
+        sourceId: startId,
+        sourceSlotId: startType?.outputSlots?.[0]?.id ?? 'out',
+        targetId: rootId,
+        targetSlotId: rootType?.inputSlots?.[0]?.id ?? 'in',
+      },
+    })
+    connectionIds.push(id)
+  }
 }
 
 function defaultNodeId(step: PlanStep): string {

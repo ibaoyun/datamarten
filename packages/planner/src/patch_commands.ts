@@ -257,8 +257,9 @@ export function workflowPatchToCommandBatch(
   // patch can target them by their requested node id.
   for (let index = 0; index < patch.operations.length; index += 1) {
     const raw = asRecord(patch.operations[index])
-    if (raw['op'] !== 'add_node') continue
-    const typeKey = asString(raw['typeKey'])
+    const op = asString(raw['op']) ?? asString(raw['operation'])
+    if (op !== 'add_node') continue
+    const typeKey = asString(raw['typeKey']) ?? asString(raw['nodeType'])
     if (typeKey === undefined) {
       addIssue(index, 'invalid-operation', 'add_node requires typeKey', {
         commandOp: 'add_node',
@@ -357,10 +358,14 @@ export function workflowPatchToCommandBatch(
   // add_node operation.
   for (let index = 0; index < patch.operations.length; index += 1) {
     const raw = asRecord(patch.operations[index])
-    const op = raw['op']
+    const op = asString(raw['op']) ?? asString(raw['operation'])
     if (op === 'add_node') continue
-    if (typeof op !== 'string') {
-      addIssue(index, 'invalid-operation', 'operation requires string op')
+    if (op === undefined) {
+      addIssue(
+        index,
+        'invalid-operation',
+        'operation requires string op (key "op", not "operation")',
+      )
       continue
     }
     if (op === 'set_param') {

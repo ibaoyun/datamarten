@@ -400,6 +400,13 @@ export function buildPlannerPrompt(
     '- Mandatory constraints in the Planning brief are non-negotiable. If mustUseWebApi is listed, the plan MUST include an api.method step whose input.method is that exact method id, and must never replace it with http.request or browser.playwright.request.',
     '- If mustUsePlaywright is listed, the collection/browser stage MUST use browser.playwright.* nodes; plain http.request cannot replace website collection or browser-session work.',
     AuthoringPolicy.candidateGuidance(),
+    '- For HTML collection, pass Entry page probe report target-region selectors (transitionListSelectors / landingContentSelectors) to browser.playwright.get_element_html instead of full-page ["html"]/body. Clean collected HTML with html.clean (a data_transform step) before llm.complete; never use script.run to clean HTML.',
+    ...(brief.entryProbeReport?.transitionListSelectors !== undefined ||
+    brief.entryProbeReport?.landingContentSelectors !== undefined
+      ? [
+          `Entry probe target selectors: transitionListSelectors=${JSON.stringify(brief.entryProbeReport.transitionListSelectors ?? [])}, landingContentSelectors=${JSON.stringify(brief.entryProbeReport.landingContentSelectors ?? [])}`,
+        ]
+      : []),
     ...(options.blueprint !== undefined
       ? [
           '- Use the blueprint tables: when a step reads or writes a table, set its table input to the corresponding existingTableId from Task tables. For stages bound with tableName/tableId, map to the actual table id in Task tables. Never invent a table id.',
@@ -505,6 +512,7 @@ export function buildPlannerPrompt(
     ...AuthoringPolicy.websiteCollectionRules(),
     ...AuthoringPolicy.dataNodeRules(),
     '- Use only typeKey values from the candidate list.',
+    '- Step input keys MUST use the exact field names from the candidate capability card (for example script.run uses script + args, not invented keys like items). Declared output field valueType MUST match the capability output schema; dynamic value fields such as data.first_not_null.value use object, not string.',
     '- For a new node, use action "add" (or omit action) and no nodeId.',
     '- When the goal changes an existing node, use action "update" with that',
     '  existing nodeId and its current typeKey. Put only changed input fields',
@@ -533,7 +541,7 @@ export function buildPlannerPrompt(
     '  in the script.run node. Do not use one script to fetch, parse, and write',
     '  data when HTTP/PW request, parsing, and table nodes can compose it.',
     '- Keep each step focused and explain why the capability fits.',
-    '- Reference earlier steps through dependsOn with plan-local step ids only; never put existing workflow node ids in dependsOn. flow.start is connected automatically and must not appear in dependsOn.',
+    '- Reference earlier steps through dependsOn with plan-local step ids only; never put existing workflow node ids in dependsOn. Existing flow.start is connected to the first executable root step automatically if it has no outgoing connection; do not add duplicate connections.',
     '- Literal loops use step.repeat with count or items; the runtime expands',
     '  them into explicit steps. Use {{item}} and {{index}} in input values.',
     '  Prefer repeat or existing collection-processing nodes. Use a script step',

@@ -456,6 +456,80 @@ describe('workflow planner', () => {
     )
   })
 
+  it('auto-connects existing flow.start and dedupes repeated connection commands', () => {
+    const types = registry()
+    const workflow = emptyWorkflow()
+    workflow.nodes['start'] = createNodeInstance(types.require('flow.start'), {
+      id: 'start',
+      idFactory: (path) => path,
+    })
+    const plan: WorkflowPlan = {
+      goal: '打开页面并读取页面信息',
+      summary: '验证开始节点自动连接与连接去重。',
+      steps: [
+        {
+          id: 'open',
+          title: '打开页面',
+          typeKey: 'browser.playwright.open',
+          reason: '加载页面。',
+          input: { url: 'https://example.com/notices' },
+        },
+        {
+          id: 'info',
+          title: '读取页面',
+          typeKey: 'browser.playwright.get_page_info',
+          reason: '获取页面信息。',
+          dependsOn: ['open'],
+        },
+      ],
+      connections: [
+        {
+          action: 'connect',
+          sourceNodeId: 'open',
+          targetNodeId: 'info',
+        },
+      ],
+    }
+    const batch = planToCommandBatch(plan, {
+      nodeTypes: types,
+      workflow,
+      revision: 0,
+    })
+    expect(batch.issues).toEqual([])
+    const connects = batch.commands.filter(
+      (command) => command.op === 'connect',
+    )
+    expect(connects).toHaveLength(2)
+    const applied = applyCommands(workflow, batch.commands, {
+      revision: 0,
+      nodeTypes: types,
+    })
+    expect(
+      Object.values(applied.workflow.connections).map((connection) => [
+        connection.sourceId,
+        connection.targetId,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        ['start', 'node-open'],
+        ['node-open', 'node-info'],
+      ]),
+    )
+    expect(
+      Object.values(applied.workflow.connections).filter(
+        (connection) =>
+          connection.sourceId === 'node-open' &&
+          connection.targetId === 'node-info',
+      ),
+    ).toHaveLength(1)
+    expect(
+      validatePlanRequirements(plan, {
+        brief: buildPlanningBrief({ goal: plan.goal }),
+        snapshot: new CapabilityCatalog(types).snapshot(),
+      }),
+    ).toEqual([])
+  })
+
   it('preserves CSS id selectors and selector-list references in AI plans', () => {
     const types = registry()
     const workflow = emptyWorkflow()

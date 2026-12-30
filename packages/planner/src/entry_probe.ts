@@ -41,6 +41,10 @@ export interface EntryProbeReport {
   confidence: number
   reasons: string[]
   loginRequired?: boolean
+  /** Preferred CSS/XPath selectors for the list/transition data region. */
+  transitionListSelectors?: string[]
+  /** Preferred CSS/XPath selectors for the landing/detail content region. */
+  landingContentSelectors?: string[]
   transitionFields?: EntryProbeField[]
   landingLocator?: {
     type: 'url' | 'id' | 'url_template' | 'selector'
@@ -48,7 +52,7 @@ export interface EntryProbeReport {
     pattern?: string
   }
   pagination?: {
-    mode: 'page' | 'offset' | 'cursor' | 'unknown'
+    mode: 'page' | 'offset' | 'cursor' | 'unknown' | 'none'
     param?: string
     nextUrlTemplate?: string
     hasMoreField?: string
@@ -94,6 +98,14 @@ const entryProbeReportSchema = z.object({
   confidence: z.number().min(0).max(1),
   reasons: z.array(z.string().trim().min(1)).min(1),
   loginRequired: z.boolean().optional(),
+  transitionListSelectors: z
+    .array(z.string().trim().min(1))
+    .max(10)
+    .optional(),
+  landingContentSelectors: z
+    .array(z.string().trim().min(1))
+    .max(10)
+    .optional(),
   transitionFields: z.array(probeFieldSchema).optional(),
   landingLocator: z
     .object({
@@ -104,7 +116,7 @@ const entryProbeReportSchema = z.object({
     .optional(),
   pagination: z
     .object({
-      mode: z.enum(['page', 'offset', 'cursor', 'unknown']),
+      mode: z.enum(['page', 'offset', 'cursor', 'unknown', 'none']),
       param: z.string().trim().min(1).optional(),
       nextUrlTemplate: z.string().trim().min(1).optional(),
       hasMoreField: z.string().trim().min(1).optional(),
@@ -240,6 +252,12 @@ export function normalizeEntryProbeReport(input: unknown): EntryProbeReport {
     reasons: [...data.reasons],
     ...(data.loginRequired !== undefined
       ? { loginRequired: data.loginRequired }
+      : {}),
+    ...(data.transitionListSelectors !== undefined
+      ? { transitionListSelectors: [...data.transitionListSelectors] }
+      : {}),
+    ...(data.landingContentSelectors !== undefined
+      ? { landingContentSelectors: [...data.landingContentSelectors] }
       : {}),
     ...(data.transitionFields !== undefined
       ? { transitionFields: normalizeProbeFields(data.transitionFields)! }

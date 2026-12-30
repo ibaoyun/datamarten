@@ -47,6 +47,7 @@ export class StageCapabilityPolicy {
       case 'browser_collect':
         add('browser.playwright.get_element_html')
         add('browser.playwright.get_page_info')
+        add('html.clean', `${stage.id}:html-clean-helper`)
         if (/快照|snapshot/iu.test(title)) add('browser.playwright.snapshot')
         if (/截图|screenshot/iu.test(title)) add('browser.playwright.screenshot')
         if (/\bpdf\b/iu.test(title)) add('browser.playwright.pdf')
@@ -137,6 +138,10 @@ export class StageCapabilityPolicy {
       if (snapshot.definition(typeKey) !== undefined) {
         if (!choices.has(typeKey)) choices.set(typeKey, `${stage.id}:data_transform`)
       }
+    }
+    if (/html.*清洗|清洗.*html|clean.*html|html.*clean/iu.test(title)) {
+      add('html.clean')
+      return
     }
     for (const typeKey of DATA_SHAPING_BASE) add(typeKey)
     if (groups.has('data/structure') && /构造|解构|数组|object|array/iu.test(title)) {

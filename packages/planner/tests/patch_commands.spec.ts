@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { CapabilityCatalog } from '@datamarten/catalog'
 import {
   applyCommands,
+  createNodeInstance,
   CapabilityRegistry,
   workflowSchema,
   type TaskDocumentStore,
@@ -312,6 +313,116 @@ describe('workflow patch commands', () => {
           command.nodeId === 'node-a' &&
           command.path === 'input/values' &&
           command.ref === '$node-a/object',
+      ),
+    ).toBe(true)
+  })
+
+  it('accepts operation/nodeType aliases in patch operations', () => {
+    const types = registry()
+    const workflow = emptyWorkflow()
+    const batch = workflowPatchToCommandBatch(
+      {
+        operations: [
+          {
+            operation: 'add_node',
+            nodeType: 'script.run',
+            nodeId: 'node-alias',
+            input: { script: 'console.log(1)' },
+          },
+        ],
+      },
+      { nodeTypes: types, workflow, revision: 0 },
+    )
+    expect(batch.issues).toEqual([])
+    expect(
+      batch.commands.some(
+        (command) =>
+          command.op === 'add_node' && command.node.id === 'node-alias',
+      ),
+    ).toBe(true)
+  })
+
+  it('reports disconnected start, duplicate connections, and uncleaned full-page HTML', () => {
+    const types = registry()
+    const disconnected = workflowSchema.parse({
+      id: 'wf',
+      name: 'wf',
+      schemaVersion: 1,
+      nodes: {
+        start: createNodeInstance(types.require('flow.start'), {
+          id: 'start',
+          idFactory: (path) => path,
+        }),
+        worker: createNodeInstance(types.require('script.run'), {
+          id: 'worker',
+          idFactory: (path) => path,
+        }),
+      },
+      connections: {},
+    })
+    expect(
+      validateWorkflowCompile(disconnected, types).some(
+        (issue) =>
+          issue.severity === 'error' && issue.code === 'flow-start-disconnected',
+      ),
+    ).toBe(true)
+
+    const batch = workflowPatchToCommandBatch(
+      {
+        operations: [
+          {
+            op: 'add_node',
+            typeKey: 'browser.playwright.get_element_html',
+            nodeId: 'node-html',
+            input: { selector: 'html' },
+          },
+          {
+            op: 'add_node',
+            typeKey: 'llm.complete',
+            nodeId: 'node-llm',
+            input: { prompt: '$node-html/html' },
+          },
+          {
+            op: 'connect',
+            sourceNodeId: 'node-html',
+            targetNodeId: 'node-llm',
+          },
+        ],
+      },
+      { nodeTypes: types, workflow: emptyWorkflow(), revision: 0 },
+    )
+    expect(batch.issues).toEqual([])
+    const applied = applyCommands(emptyWorkflow(), batch.commands, {
+      revision: 0,
+      nodeTypes: types,
+    })
+    const issues = validateWorkflowCompile(applied.workflow, types)
+    expect(issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          severity: 'warning',
+          code: 'html-clean-missing',
+          nodeId: 'node-html',
+        }),
+        expect.objectContaining({
+          severity: 'warning',
+          code: 'html-full-page-selector',
+          nodeId: 'node-html',
+        }),
+      ]),
+    )
+    const existing = Object.values(applied.workflow.connections)[0]!
+    const duplicated = workflowSchema.parse({
+      ...applied.workflow,
+      connections: {
+        ...applied.workflow.connections,
+        'duplicate-edge': { ...existing, id: 'duplicate-edge' },
+      },
+    })
+    expect(
+      validateWorkflowCompile(duplicated, types).some(
+        (issue) =>
+          issue.severity === 'error' && issue.code === 'duplicate-connection',
       ),
     ).toBe(true)
   })

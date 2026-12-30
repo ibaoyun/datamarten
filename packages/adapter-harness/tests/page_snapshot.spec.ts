@@ -89,6 +89,7 @@ function snapshot(overrides: Partial<PageSnapshot> = {}): PageSnapshot {
         kind: 'list',
         count: 3,
         container: 'ul.notice-list',
+        selector: 'ul.notice-list',
         fields: ['title', 'date'],
         sampleItems: [
           { title: '标题一', date: '2026-01-02' },
@@ -159,6 +160,7 @@ describe('page snapshot local analyzers', () => {
     const result = analyzeRepeatedBlocks(snapshot(), { minCount: 2 })
     expect(result.blocks.map((block) => block.kind)).toEqual(['list'])
     expect(result.blocks[0]?.count).toBe(3)
+    expect(result.blocks[0]?.selector).toBe('ul.notice-list')
     expect(result.blocks[0]?.fields).toEqual(['title', 'date'])
   })
 

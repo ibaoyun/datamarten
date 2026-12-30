@@ -168,7 +168,9 @@ export function validateWorkflowCompile(
     visitParam(node.id, 'output', node.output, workflow, issues)
   }
 
-  for (const connection of Object.values(workflow.connections)) {
+  const connections = Object.values(workflow.connections)
+  const seenEdges = new Map<string, string>()
+  for (const connection of connections) {
     const source = workflow.nodes[connection.sourceId]
     const target = workflow.nodes[connection.targetId]
     if (source === undefined) {
@@ -195,6 +197,24 @@ export function validateWorkflowCompile(
         nodeId: connection.sourceId,
         message: `connection "${connection.id}" targets its own source node`,
       })
+    }
+    const edgeKey = [
+      connection.sourceId,
+      connection.sourceSlotId,
+      connection.targetId,
+      connection.targetSlotId,
+    ].join('\u0000')
+    const duplicateOf = seenEdges.get(edgeKey)
+    if (duplicateOf !== undefined) {
+      issues.push({
+        severity: 'error',
+        code: 'duplicate-connection',
+        connectionId: connection.id,
+        nodeId: connection.sourceId,
+        message: `connection "${connection.id}" duplicates connection "${duplicateOf}" (${connection.sourceId}.${connection.sourceSlotId} -> ${connection.targetId}.${connection.targetSlotId})`,
+      })
+    } else {
+      seenEdges.set(edgeKey, connection.id)
     }
     if (nodeTypes !== undefined && source !== undefined && target !== undefined) {
       const sourceType = nodeTypes.get(source.typeKey)
@@ -229,7 +249,92 @@ export function validateWorkflowCompile(
       }
     }
   }
+  const nodes = Object.values(workflow.nodes)
+  const nonStartNodes = nodes.filter((node) => node.typeKey !== 'flow.start')
+  const startNodes = nodes.filter((node) => node.typeKey === 'flow.start')
+  for (const start of startNodes) {
+    const hasOutgoing = connections.some(
+      (connection) =>
+        connection.sourceId === start.id &&
+        connection.targetId !== start.id,
+    )
+    if (nonStartNodes.length > 0 && !hasOutgoing) {
+      issues.push({
+        severity: 'error',
+        code: 'flow-start-disconnected',
+        nodeId: start.id,
+        message: `flow.start node "${start.id}" has no outgoing connection; connect it to the first executable node`,
+      })
+    }
+  }
+  const downstream = new Map<string, string[]>()
+  for (const connection of connections) {
+    const list = downstream.get(connection.sourceId) ?? []
+    list.push(connection.targetId)
+    downstream.set(connection.sourceId, list)
+  }
+  for (const node of nodes) {
+    if (node.typeKey !== 'browser.playwright.get_element_html') continue
+    const selector = paramNodeValue(node.input, 'selector')
+    const fullPage = isFullPageSelector(selector)
+    const queue = (downstream.get(node.id) ?? []).map((id) => ({
+      id,
+      cleaned: false,
+    }))
+    const visited = new Set<string>()
+    let reachedLlm = false
+    while (queue.length > 0) {
+      const { id: currentId, cleaned } = queue.pop()!
+      const visitKey = `${currentId}:${cleaned ? '1' : '0'}`
+      if (visited.has(visitKey)) continue
+      visited.add(visitKey)
+      const current = workflow.nodes[currentId]
+      if (current === undefined) continue
+      const nextCleaned = cleaned || current.typeKey === 'html.clean'
+      if (current.typeKey === 'llm.complete') {
+        reachedLlm = true
+        if (!nextCleaned) {
+          issues.push({
+            severity: 'warning',
+            code: 'html-clean-missing',
+            nodeId: node.id,
+            message: `HTML from "${node.id}" reaches llm.complete node "${current.id}" without an html.clean node`,
+          })
+        }
+      }
+      for (const next of downstream.get(currentId) ?? []) {
+        queue.push({ id: next, cleaned: nextCleaned })
+      }
+    }
+    if (fullPage && (reachedLlm || nodes.some((item) => item.typeKey === 'llm.complete'))) {
+      issues.push({
+        severity: 'warning',
+        code: 'html-full-page-selector',
+        nodeId: node.id,
+        message: `node "${node.id}" collects the full page (html/body); use a target-region selector from the entry probe report for collection flows`,
+      })
+    }
+  }
   return dedupeIssues(issues)
+}
+
+function paramNodeValue(input: ParamNode, name: string): unknown {
+  const child = input.children.find((item) => item.name === name)
+  return child?.value
+}
+
+function isFullPageSelector(value: unknown): boolean {
+  if (value === undefined || value === null) return true
+  if (typeof value === 'string') {
+    return /^(?:html|body)$/iu.test(value.trim())
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return true
+    return value.every(
+      (item) => typeof item === 'string' && /^(?:html|body)$/iu.test(item.trim()),
+    )
+  }
+  return false
 }
 
 /** Stable identity for comparing compile issues before and after an edit. */

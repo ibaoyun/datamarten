@@ -1029,7 +1029,8 @@ export function buildBlueprintPrompt(
             : []),
         ]
       : []),
-    '- Transition and landing field extraction defaults to an LLM analyzing rendered HTML (llm_extract stage, ai/llm group); pass HTML through prompt variables and declare a structured output schema. Do not rely on Playwright ariaSnapshot or element refs.',
+    '- Transition and landing field extraction defaults to an LLM analyzing rendered HTML (llm_extract stage, ai/llm group); pass HTML through prompt variables and declare a structured output schema. Do not rely on Playwright ariaSnapshot or element refs. Before llm_extract, include a data_transform stage that cleans the collected HTML with html.clean (never script.run).',
+    '- When the Entry page probe report supplies transitionListSelectors or landingContentSelectors, browser_collect stages must use those target-region selectors for get_element_html instead of full-page html/body. Only use full-page selectors when the report has no usable region selector.',
     ...(landingOnly
       ? []
       : [
@@ -1495,6 +1496,15 @@ function makeLandingOnlyStages(
       bindings: { mustUsePlaywright: true },
     },
     {
+      id: 'landing-clean-html',
+      workflowRole: 'landing_collect',
+      kind: 'data_transform',
+      title: '用 HTML 清洗节点清洗落地页 HTML（html.clean）',
+      inputs: ['落地页 HTML'],
+      outputs: ['清洗后的 HTML'],
+      capabilityGroups: ['data/text'],
+    },
+    {
       id: 'landing-analyze-html',
       workflowRole: 'landing_collect',
       kind: 'llm_extract',
@@ -1608,6 +1618,15 @@ function makeDefaultCollectionStages(
         'browser/pointer',
       ],
       bindings: { mustUsePlaywright: true },
+    },
+    {
+      id: 'transition-clean-html',
+      workflowRole: 'transition_collect',
+      kind: 'data_transform',
+      title: '用 HTML 清洗节点清洗过渡页 HTML（html.clean）',
+      inputs: ['过渡页 HTML 批次'],
+      outputs: ['清洗后的 HTML'],
+      capabilityGroups: ['data/text'],
     },
     {
       id: 'transition-analyze-html',
@@ -1745,6 +1764,15 @@ function makeDefaultCollectionStages(
       bindings: { mustUsePlaywright: true },
     },
     {
+      id: 'landing-clean-html',
+      workflowRole: 'landing_collect',
+      kind: 'data_transform',
+      title: '用 HTML 清洗节点清洗落地页 HTML（html.clean）',
+      inputs: ['落地页 HTML'],
+      outputs: ['清洗后的 HTML'],
+      capabilityGroups: ['data/text'],
+    },
+    {
       id: 'landing-analyze-html',
       workflowRole: 'landing_collect',
       kind: 'llm_extract',
@@ -1829,26 +1857,38 @@ function stageFingerprint(stage: BlueprintStage): string {
   return `${stage.workflowRole}:${stage.kind}`
 }
 
+function isCollectionTableStage(stage: BlueprintStage): boolean {
+  return (
+    stage.kind === 'condition' ||
+    stage.kind === 'table_read' ||
+    stage.kind === 'table_write' ||
+    stage.kind === 'table_clear' ||
+    stage.kind === 'table_cursor'
+  )
+}
+
 function inferCollectionStageBinding(
   stage: BlueprintStage,
   tables: readonly BlueprintTable[],
 ): BlueprintStage {
-  if (
-    stage.kind !== 'condition' &&
-    stage.kind !== 'table_read' &&
-    stage.kind !== 'table_write' &&
-    stage.kind !== 'table_clear' &&
-    stage.kind !== 'table_cursor'
-  ) {
+  if (!isCollectionTableStage(stage)) {
     return stage
   }
-  if (
-    stage.bindings?.tableId !== undefined ||
-    stage.bindings?.tableName !== undefined
-  ) {
+  const boundTableId = stage.bindings?.tableId
+  const boundTableName = stage.bindings?.tableName?.trim().toLowerCase()
+  const existingBoundTable = tables.find(
+    (candidate) =>
+      (boundTableId !== undefined &&
+        candidate.existingTableId === boundTableId) ||
+      (boundTableName !== undefined &&
+        boundTableName.length > 0 &&
+        candidate.name.trim().toLowerCase() === boundTableName),
+  )
+  if (existingBoundTable !== undefined) {
     return stage
   }
-  const text = `${stage.id} ${stage.title}`.toLowerCase()
+  const text =
+    `${stage.bindings?.tableName ?? ''} ${stage.id} ${stage.title}`.toLowerCase()
   const table = tables.find((candidate) => {
     const name = candidate.name.trim().toLowerCase()
     if (name.length >= 2 && text.includes(name)) return true
@@ -1861,7 +1901,7 @@ function inferCollectionStageBinding(
     if (candidate.role === 'result' && /(结果表|result)/iu.test(text)) {
       return true
     }
-    if (candidate.role === 'transition' && /(过渡表|transition)/iu.test(text)) {
+    if (candidate.role === 'transition' && /(过渡|transition)/iu.test(text)) {
       return true
     }
     return false
@@ -1893,13 +1933,46 @@ function mergeCollectionStages(
     : ['main', 'transition_collect', 'landing_collect']
   const byRole = new Map<BlueprintWorkflowRole, BlueprintStage[]>()
   for (const workflow of normalized.workflows) {
+    const mapped = normalized.stages
+      .filter((stage) => stage.workflowRole === workflow.role)
+      .map((stage) => {
+        const original = cloneStage(stage)
+        const inferred = inferCollectionStageBinding(
+          original,
+          normalized.tables,
+        )
+        return {
+          stage: inferred,
+          changed:
+            inferred.bindings?.tableName !== original.bindings?.tableName ||
+            inferred.bindings?.tableId !== original.bindings?.tableId,
+        }
+      })
+    const tableGroups = new Map<string, typeof mapped>()
+    const nonTable: typeof mapped = []
+    for (const item of mapped) {
+      if (!isCollectionTableStage(item.stage)) {
+        nonTable.push(item)
+        continue
+      }
+      const fingerprint = stageFingerprint(item.stage)
+      const group = tableGroups.get(fingerprint) ?? []
+      group.push(item)
+      tableGroups.set(fingerprint, group)
+    }
+    const dedupedTable: typeof mapped = []
+    for (const group of tableGroups.values()) {
+      if (group.length === 1) {
+        dedupedTable.push(group[0]!)
+        continue
+      }
+      dedupedTable.push(group.find((item) => !item.changed) ?? group[0]!)
+    }
     byRole.set(
       workflow.role,
-      normalized.stages
-        .filter((stage) => stage.workflowRole === workflow.role)
-        .map((stage) =>
-          inferCollectionStageBinding(cloneStage(stage), normalized.tables),
-        ),
+      [...nonTable, ...dedupedTable]
+        .sort((a, b) => mapped.indexOf(a) - mapped.indexOf(b))
+        .map((item) => item.stage),
     )
   }
   for (const role of roles) {

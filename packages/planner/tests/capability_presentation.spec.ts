@@ -447,6 +447,135 @@ describe('capability snapshots and presenters', () => {
     )
   })
 
+  it('keeps probe region selectors and single-page pagination mode', () => {
+    const report = normalizeEntryProbeReport({
+      entryUrl: 'https://example.com/notices',
+      title: '公告列表',
+      pageRole: 'transition',
+      confidence: 0.9,
+      reasons: ['列表页'],
+      transitionListSelectors: ['.notice-list', '#list'],
+      landingContentSelectors: ['.article-content'],
+      pagination: { mode: 'none' },
+    })
+    expect(report.transitionListSelectors).toEqual(['.notice-list', '#list'])
+    expect(report.landingContentSelectors).toEqual(['.article-content'])
+    expect(report.pagination?.mode).toBe('none')
+
+    const { prompt } = buildPlannerPrompt({
+      goal: '采集 https://example.com/notices 的公告列表',
+      catalog: builtinCatalog(),
+      entryProbeReport: report,
+    })
+    expect(prompt).toContain('transitionListSelectors=[".notice-list","#list"]')
+    expect(prompt).toContain('landingContentSelectors=[".article-content"]')
+    expect(prompt).toContain('html.clean')
+  })
+
+  it('adds HTML clean stages by default and dedupes malformed table bindings', () => {
+    const catalog = builtinCatalog()
+    const brief = buildPlanningBrief({
+      goal: '采集 https://example.com/notices 的招标公告，只采第一页，不翻页',
+      resultSchema: {
+        tableName: '招标公告',
+        uniqueKey: ['公告ID'],
+        fields: [{ name: '公告ID', valueType: 'string' }],
+      },
+      entryProbeReport: normalizeEntryProbeReport({
+        entryUrl: 'https://example.com/notices',
+        title: '列表页',
+        pageRole: 'transition',
+        confidence: 0.9,
+        reasons: ['列表页'],
+        transitionListSelectors: ['.notice-list'],
+      }),
+    })
+    const blueprint = normalizeWorkflowBlueprint(
+      {
+        taskType: 'collection',
+        summary: '采集招标公告',
+        workflows: [
+          { role: 'main', name: '主流程', responsibility: '编排采集' },
+          {
+            role: 'transition_collect',
+            name: '过渡页采集',
+            responsibility: '采集列表页',
+          },
+          {
+            role: 'landing_collect',
+            name: '详情页采集',
+            responsibility: '采集详情页',
+          },
+        ],
+        tables: [
+          {
+            role: 'transition',
+            name: '过渡表',
+            primaryKey: ['公告ID'],
+            fields: [{ name: '公告ID', valueType: 'string' }],
+          },
+        ],
+        stages: [
+          {
+            id: 'landing-read-one',
+            workflowRole: 'landing_collect',
+            kind: 'table_read',
+            title: '按公告ID读取一条待采集记录',
+            inputs: [],
+            outputs: [],
+            capabilityGroups: ['data/table'],
+            bindings: { tableName: '过渡_过渡_招标公告列表' },
+          },
+          {
+            id: 'landing-read-existing',
+            workflowRole: 'landing_collect',
+            kind: 'table_read',
+            title: '查询已采集表',
+            inputs: [],
+            outputs: [],
+            capabilityGroups: ['data/table'],
+            bindings: { tableName: '过渡表' },
+          },
+        ],
+        assumptions: [],
+        openQuestions: [],
+      },
+      { brief, catalog },
+    )
+    expect(
+      blueprint.stages.some(
+        (stage) =>
+          stage.workflowRole === 'transition_collect' &&
+          stage.kind === 'data_transform' &&
+          /html\.clean|清洗/iu.test(`${stage.id} ${stage.title}`),
+      ),
+    ).toBe(true)
+    expect(
+      blueprint.stages.some(
+        (stage) =>
+          stage.workflowRole === 'landing_collect' &&
+          stage.kind === 'data_transform' &&
+          /html\.clean|清洗/iu.test(`${stage.id} ${stage.title}`),
+      ),
+    ).toBe(true)
+    const readStages = blueprint.stages.filter(
+      (stage) =>
+        stage.workflowRole === 'landing_collect' && stage.kind === 'table_read',
+    )
+    expect(
+      readStages.map((stage) => `${stage.id}:${stage.bindings?.tableName ?? ''}`),
+    ).toEqual(['landing-read-existing:过渡表'])
+    const typesFor = (role: 'transition_collect' | 'landing_collect') =>
+      selectPlannerCandidates({
+        catalog,
+        brief,
+        blueprint,
+        workflowRole: role,
+      }).map((item) => item.typeKey)
+    expect(typesFor('transition_collect')).toContain('html.clean')
+    expect(typesFor('landing_collect')).toContain('html.clean')
+  })
+
   it('ignores flow.start ids in dependsOn during normalization', () => {
     const plan: WorkflowPlan = {
       goal: 'x',

@@ -30,6 +30,8 @@ export interface PageSnapshotBlock {
   kind: 'table' | 'list' | 'cards' | 'unknown'
   count: number
   container?: string
+  /** Short reusable CSS selector for the repeated block container. */
+  selector?: string
   fields: string[]
   sampleItems: Array<Record<string, unknown>>
   truncated?: boolean
@@ -240,6 +242,17 @@ function extractDomSnapshot(): {
     }
     return parts.join(' > ')
   }
+  const shortSelector = (el: any): string => {
+    const tag = String(el?.tagName || '').toLowerCase()
+    if (!tag) return ''
+    const id =
+      typeof el?.id === 'string' && el.id.length > 0
+        ? `#${cssEscape(el.id)}`
+        : ''
+    if (id.length > 0) return `${tag}${id}`
+    const cls = safeClass(el).split('.')[0] ?? ''
+    return cls.length > 0 ? `${tag}.${cls}` : tag
+  }
   const describeContainer = (el: any): string => {
     let current = el?.parentElement
     for (let depth = 0; current && depth < 5; depth += 1) {
@@ -302,6 +315,7 @@ function extractDomSnapshot(): {
       kind: 'table',
       count: Math.max(0, rows.length - (hasHeader ? 1 : 0)),
       container: cssPath(table),
+      selector: shortSelector(table),
       fields: headers.slice(0, 30),
       sampleItems: sampleItems.slice(0, 3),
     })
@@ -387,6 +401,7 @@ function extractDomSnapshot(): {
         kind: 'list',
         count: withText.length,
         container: cssPath(parent),
+        selector: shortSelector(parent),
         fields,
         sampleItems,
       })
