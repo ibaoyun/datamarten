@@ -546,7 +546,17 @@ export class HarnessFeatureChat implements FeatureChatBridge {
         async execute(args) {
           const limit = Math.min(500, Math.max(1, Math.trunc(args.limit ?? 100)))
           const offset = Math.max(0, Math.trunc(args.offset ?? 0))
-          const result = library.list(args.query, limit, offset)
+          const query =
+            typeof args.query === 'string' && args.query.trim().length > 0
+              ? args.query.trim()
+              : null
+          const result = library.list(query ?? undefined, limit, offset)
+          chat.emit(session, {
+            type: 'feature_list',
+            query,
+            featureKeys: result.features.map((item) => item.featureKey),
+            total: result.total,
+          })
           return JSON.stringify({
             ok: true,
             total: result.total,

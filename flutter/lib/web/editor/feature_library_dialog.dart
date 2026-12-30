@@ -21,10 +21,10 @@ class FeatureLibraryDialog extends StatefulWidget {
 }
 
 class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
-  final _search = TextEditingController();
   final _content = TextEditingController();
   List<FeatureRecordModel> _features = const [];
   int _total = 0;
+  String? _activeQuery;
   String? _selectedKey;
   String? _selectedUpdatedAt;
   bool _loading = true;
@@ -40,18 +40,25 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
 
   @override
   void dispose() {
-    _search.dispose();
     _content.dispose();
     super.dispose();
   }
 
-  Future<void> _load({bool preserveDirty = false}) async {
+  Future<void> _load({
+    bool preserveDirty = false,
+    String? query,
+    bool updateQuery = false,
+  }) async {
+    if (updateQuery) {
+      final trimmed = query?.trim() ?? '';
+      _activeQuery = trimmed.isEmpty ? null : trimmed;
+    }
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final result = await widget.api.listFeatures(query: _search.text);
+      final result = await widget.api.listFeatures(query: _activeQuery);
       if (!mounted) return;
       final selected = _selectedKey == null
           ? null
@@ -89,6 +96,10 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
 
   Future<void> _reloadFromAi() async {
     await _load(preserveDirty: true);
+  }
+
+  Future<void> _searchFromAi(String? query) async {
+    await _load(query: query, updateQuery: true);
   }
 
   void _selectFeature(FeatureRecordModel feature) {
@@ -272,6 +283,8 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
                     child: FeatureLibraryChatPanel(
                       api: widget.api,
                       onFeaturesChanged: () => unawaited(_reloadFromAi()),
+                      onFeatureSearch: (query) =>
+                          unawaited(_searchFromAi(query)),
                     ),
                   ),
                   SizedBox(width: 300, child: _buildListPanel()),
@@ -337,30 +350,24 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+          padding: const EdgeInsets.fromLTRB(12, 10, 6, 6),
           child: Row(
             children: [
-              Expanded(
-                child: TextField(
-                  controller: _search,
-                  style: const TextStyle(fontSize: 12, color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: '搜索 feature_key 或内容',
-                    hintStyle: const TextStyle(
-                      fontSize: 11,
-                      color: Colors.white30,
-                    ),
-                    isDense: true,
-                    prefixIcon: const Icon(Icons.search, size: 16),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(6),
-                      borderSide: const BorderSide(color: Color(0xFF30363D)),
-                    ),
-                  ),
-                  onSubmitted: (_) => unawaited(_load()),
-                ),
+              const Icon(
+                Icons.list_alt_outlined,
+                size: 16,
+                color: Color(0xFF8FA3BF),
               ),
               const SizedBox(width: 6),
+              const Text(
+                '特征列表',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white70,
+                ),
+              ),
+              const Spacer(),
               IconButton(
                 tooltip: '新建特征',
                 onPressed: _newFeature,
@@ -372,8 +379,17 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Text(
-            '共 $_total 条${_features.length == _total ? '' : '（当前显示 ${_features.length} 条）'}',
-            style: const TextStyle(fontSize: 10, color: Colors.white38),
+            _activeQuery == null
+                ? '共 $_total 条${_features.length == _total ? '' : '（当前显示 ${_features.length} 条）'}'
+                : 'AI 筛选：$_activeQuery（${_features.length} 条）',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10,
+              color: _activeQuery == null
+                  ? Colors.white38
+                  : const Color(0xFF7EE787),
+            ),
           ),
         ),
         const SizedBox(height: 4),

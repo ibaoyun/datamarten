@@ -30,10 +30,12 @@ class FeatureLibraryChatPanel extends StatefulWidget {
     super.key,
     required this.api,
     required this.onFeaturesChanged,
+    this.onFeatureSearch,
   });
 
   final DataMartenApi api;
   final VoidCallback onFeaturesChanged;
+  final ValueChanged<String?>? onFeatureSearch;
 
   @override
   State<FeatureLibraryChatPanel> createState() =>
@@ -124,6 +126,8 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
       );
       if (!mounted || events.isEmpty) return;
       var featuresChanged = false;
+      var hasFeatureSearch = false;
+      String? featureSearchQuery;
       setState(() {
         for (final event in events) {
           final seq = event['seq'];
@@ -134,10 +138,17 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
           if (event['type'] == 'feature_changed') {
             featuresChanged = true;
           }
+          if (event['type'] == 'feature_list') {
+            hasFeatureSearch = true;
+            featureSearchQuery = event['query']?.toString();
+          }
         }
       });
       if (featuresChanged) {
         widget.onFeaturesChanged();
+      }
+      if (hasFeatureSearch) {
+        widget.onFeatureSearch?.call(featureSearchQuery);
       }
       _scrollToBottom();
     } catch (_) {
