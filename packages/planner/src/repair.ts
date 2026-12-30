@@ -7,6 +7,12 @@
  */
 
 import {
+  CapabilitySnapshot,
+  DEFAULT_PLANNER_BUDGET,
+  PlannerCapabilityCardPresenter,
+  PlannerPromptRenderer,
+} from '@datamarten/catalog'
+import {
   applyCommands,
   type EditIssue,
   type Workflow,
@@ -407,6 +413,10 @@ function addKnownPlanCapabilities(
   knownTypeKeys: ReadonlySet<string>,
   catalog: PlanWithRepairOptions['catalog'],
 ): string {
+  const snapshot =
+    catalog instanceof CapabilitySnapshot ? catalog : catalog.snapshot()
+  const cardPresenter = new PlannerCapabilityCardPresenter()
+  const renderer = new PlannerPromptRenderer(DEFAULT_PLANNER_BUDGET)
   const added: string[] = []
   for (const step of plan.steps) {
     if (
@@ -420,9 +430,10 @@ function addKnownPlanCapabilities(
       knownTypeKeys.has(step.typeKey)
     ) {
       allowedTypeKeys.add(step.typeKey)
-      const description = catalog.describe(step.typeKey)
+      const definition = snapshot.definition(step.typeKey)
+      if (definition === undefined) continue
       added.push(
-        description.length > 700 ? `${description.slice(0, 700)}…` : description,
+        renderer.render(cardPresenter.present(definition)).text,
       )
     }
   }

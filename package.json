@@ -28,7 +28,8 @@
     "package:datamarten-bundle": "node scripts/package-datamarten-bundle.mjs",
     "flutter:get": "cd flutter && flutter pub get",
     "flutter:test": "cd flutter && flutter test",
-    "flutter:build": "cd flutter && flutter build web --release --pwa-strategy=none --no-wasm-dry-run"
+    "flutter:build": "cd flutter && flutter build web --release --pwa-strategy=none --no-wasm-dry-run",
+    "datamarten:capability-audit": "tsx --tsconfig tsconfig.base.json scripts/datamarten-capability-audit.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.1",

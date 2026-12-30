@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   BlueprintDirectoryPresenter,
   BlueprintDirectoryRenderer,
+  CapabilityAuditor,
   CapabilityCatalog,
   CapabilitySnapshot,
+  DEFAULT_PLANNER_BUDGET,
   LEGACY_COMPATIBLE_BUDGET,
   PlannerCapabilityCardPresenter,
   PlannerPromptRenderer,
@@ -13,6 +15,7 @@ import { registerBuiltinNodes } from '@datamarten/builtin'
 import {
   BlueprintCandidateSelector,
   PlanningSession,
+  buildPlannerPrompt,
   capabilityDirectoryText,
   normalizeEntryProbeReport,
 } from '../src/index.ts'
@@ -81,6 +84,35 @@ describe('capability snapshots and presenters', () => {
         legacyCompact(catalog.describe(summary.typeKey)),
       )
     }
+  })
+
+  it('injects field documentation through the default planner prompt path', () => {
+    const { prompt } = buildPlannerPrompt({
+      goal: '采集 https://example.com/notices 的公告页面',
+      catalog: builtinCatalog(),
+    })
+    expect(prompt).toContain('要打开的页面地址。')
+    expect(prompt).toContain('When not to use:')
+  })
+
+  it('audits every built-in capability without issues', () => {
+    const report = new CapabilityAuditor().audit(builtinCatalog().snapshot())
+    expect(report.capabilityCount).toBe(111)
+    expect(report.issues).toEqual([])
+  })
+
+  it('renders field documentation and secondary guidance under the default budget', () => {
+    const snapshot = builtinCatalog().snapshot()
+    const definition = snapshot.definition('api.method')!
+    const card = new PlannerCapabilityCardPresenter().present(definition)
+    const rendered = new PlannerPromptRenderer(DEFAULT_PLANNER_BUDGET).render(
+      card,
+    )
+    expect(rendered.text).toContain('When not to use:')
+    expect(rendered.text).toContain('选择 WebAPI 管理中已定义的接口方法。')
+    expect(rendered.text).toContain('timeoutSeconds:integer')
+    expect(rendered.truncation.fieldsTruncated).toEqual([])
+    expect(rendered.truncation.omittedSections).not.toContain('whenNotToUse')
   })
 
   it('renders the blueprint capability directory identically to legacy text', () => {

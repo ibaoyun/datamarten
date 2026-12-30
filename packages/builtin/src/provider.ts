@@ -2,7 +2,7 @@ import {
   CapabilityDefinition,
   type CapabilityProvider,
 } from '@datamarten/core'
-import { BUILTIN_NODE_TYPES } from './nodes.ts'
+import { BUILTIN_NODE_TYPES } from './capabilities/index.ts'
 
 /** Built-in capability source backed by the static node declarations. */
 export class BuiltinCapabilityProvider implements CapabilityProvider {

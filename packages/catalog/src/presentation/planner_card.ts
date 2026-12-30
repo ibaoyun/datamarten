@@ -56,6 +56,22 @@ export const LEGACY_COMPATIBLE_BUDGET: PromptBudget = {
   includeNotes: false,
 }
 
+/**
+ * Default planner budget: keeps required field documentation and secondary
+ * guidance visible while bounding large cards. Examples stay out of the main
+ * prompt to control context size.
+ */
+export const DEFAULT_PLANNER_BUDGET: PromptBudget = {
+  summaryMaxChars: 240,
+  whenToUseMaxChars: 240,
+  inputMaxChars: 2400,
+  outputMaxChars: 1000,
+  includeWhenNotToUse: true,
+  includeFieldDetails: true,
+  includeExamples: false,
+  includeNotes: true,
+}
+
 export interface PlannerCardTruncation {
   readonly summaryTruncated: boolean
   readonly whenToUseTruncated: boolean

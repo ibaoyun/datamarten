@@ -8,3 +8,4 @@
 export * from './catalog.ts'
 export * from './presentation/directory.ts'
 export * from './presentation/planner_card.ts'
+export * from './audit/capability_auditor.ts'

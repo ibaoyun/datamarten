@@ -1,5 +1,5 @@
 import {
-  LEGACY_COMPATIBLE_BUDGET,
+  DEFAULT_PLANNER_BUDGET,
   PlannerCapabilityCardPresenter,
   PlannerPromptRenderer,
   type CapabilitySnapshot,
@@ -78,7 +78,7 @@ export class PlanningSession {
         cardPresenter.present(definition),
       ),
     )
-    const renderer = new PlannerPromptRenderer(LEGACY_COMPATIBLE_BUDGET)
+    const renderer = new PlannerPromptRenderer(DEFAULT_PLANNER_BUDGET)
     this.renderedCards = Object.freeze(
       this.cards.map((card) => renderer.render(card)),
     )

@@ -1,5 +1,5 @@
 export * from './node_groups.ts'
-export * from './nodes.ts'
+export * from './capabilities/index.ts'
 export * from './provider.ts'
 export * from './seed.ts'
 export * from './node_upgrades.ts'
