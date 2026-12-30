@@ -157,6 +157,13 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
       final role = event['role']?.toString() ?? 'assistant';
       final text = event['text']?.toString() ?? '';
       if (text.trim().isEmpty) return;
+      if (role == 'user' &&
+          _entries.isNotEmpty &&
+          _entries.last.kind == 'message' &&
+          _entries.last.role == 'user' &&
+          _entries.last.text == text) {
+        return;
+      }
       if (role == 'assistant' &&
           _entries.isNotEmpty &&
           _entries.last.kind == 'message' &&
@@ -333,9 +340,6 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
     _input.clear();
     setState(() {
       _error = null;
-      _entries.add(
-        _FeatureChatEntry(kind: 'message', role: 'user', text: text),
-      );
       _running = true;
       _sending = true;
       _statusText = 'AI 正在处理…';
