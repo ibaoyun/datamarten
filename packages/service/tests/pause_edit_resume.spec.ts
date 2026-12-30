@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeType,
   type RunRecord,
   type TaskDocumentStore,
@@ -49,7 +49,7 @@ async function waitForStatus(
 
 describe('editing paused runs', () => {
   it('uses edited node parameters when resuming a failed paused run', async () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(type)
     const calls: string[] = []
     const service = new WorkflowService({
@@ -107,7 +107,7 @@ describe('editing paused runs', () => {
   })
 
   it('uses edited node parameters for later nodes while a run is running', async () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(type)
     const calls: Array<{ nodeId: string; value: string }> = []
     let releaseFirst: (() => void) | undefined

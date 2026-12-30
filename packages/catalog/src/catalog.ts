@@ -218,14 +218,6 @@ export class CapabilityCatalog {
       .map((match) => match.summary)
   }
 
-  /**
-   * Render a capability as prompt-friendly text: identity, guidance, parameter
-   * fields and examples. Useful for the planner's detail step.
-   */
-  describe(typeKey: string): string {
-    return describeType(this.require(typeKey))
-  }
-
   /** Create an immutable snapshot pinned to the current definitions. */
   snapshot(): CapabilitySnapshot {
     const source = this.source
@@ -426,68 +418,3 @@ function paramFieldText(fields: readonly ParamFieldSpec[]): string[] {
   return text
 }
 
-function describeType(type: NodeType): string {
-  const lines: string[] = [
-    `${type.typeKey} — ${type.title}`,
-    type.description,
-  ]
-  if (type.category !== undefined) {
-    lines.push(
-      `Group: ${type.category}${type.subcategory !== undefined ? `/${type.subcategory}` : ''}`,
-    )
-  }
-  if (type.whenToUse != null) lines.push(`When to use: ${type.whenToUse}`)
-  if (type.whenNotToUse != null) {
-    lines.push(`When not to use: ${type.whenNotToUse}`)
-  }
-  lines.push(`Input: ${describeFields(type.input.fields)}`)
-  lines.push(`Output: ${describeFields(type.output.fields)}`)
-  if (type.properties != null) {
-    lines.push(`Properties: ${describeFields(type.properties.fields)}`)
-  }
-  if (type.sideEffects != null && type.sideEffects.length > 0) {
-    lines.push(`Side effects: ${type.sideEffects.join(', ')}`)
-  }
-  if (type.tags != null && type.tags.length > 0) {
-    lines.push(`Tags: ${type.tags.join(', ')}`)
-  }
-  for (const example of type.examples ?? []) {
-    lines.push(`Example: ${example.title}`)
-    if (example.input != null) {
-      lines.push(`  input: ${JSON.stringify(example.input)}`)
-    }
-    if (example.properties != null) {
-      lines.push(`  properties: ${JSON.stringify(example.properties)}`)
-    }
-  }
-  return lines.join('\n')
-}
-
-function describeFields(fields: ParamFieldSpec[]): string {
-  if (fields.length === 0) return '(none)'
-  return fields
-    .map((field) => {
-      const required = field.required === true ? '!' : ''
-      const children =
-        field.children != null && field.children.length > 0
-          ? `{${describeFields(field.children)}}`
-          : ''
-      const details: string[] = []
-      if (field.title !== undefined && field.title.trim() !== '') {
-        details.push(field.title)
-      }
-      if (field.options !== undefined && field.options.length > 0) {
-        details.push(`options=${field.options.join('|')}`)
-      }
-      if (field.defaultValue !== undefined) {
-        details.push(`default=${JSON.stringify(field.defaultValue)}`)
-      }
-      if (field.description !== undefined && field.description.trim() !== '') {
-        details.push(field.description)
-      }
-      return `${field.name}:${field.valueType}${required}${children}${
-        details.length > 0 ? ` [${details.join('; ')}]` : ''
-      }`
-    })
-    .join(', ')
-}

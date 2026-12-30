@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MemoryTaskRunStateStore,
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeType,
   type RunRecord,
   type RunRecordStore,
@@ -79,7 +79,7 @@ const workflowRunType: NodeType = {
 }
 
 function createService(executors?: ConstructorParameters<typeof WorkflowService>[0]['executors']) {
-  const registry = new NodeTypeRegistry()
+  const registry = new CapabilityRegistry()
   registry.register(okType)
   registry.register(failType)
   registry.register(workflowRunType)
@@ -457,7 +457,7 @@ describe('run context rules', () => {
   it('resumes a failed paused run from its checkpoint after a service restart', async () => {
     const taskStore = new MemoryStore()
     const runStore = new MemoryRunStore()
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(okType)
     registry.register(failType)
     registry.register(workflowRunType)
@@ -522,7 +522,7 @@ describe('run context rules', () => {
   it('resumes a user-paused run from its checkpoint after a service restart', async () => {
     const taskStore = new MemoryStore()
     const runStore = new MemoryRunStore()
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(okType)
     registry.register(failType)
     registry.register(workflowRunType)
@@ -603,7 +603,7 @@ describe('run context rules', () => {
   it('resumes a paused nested workflow from its checkpoint after a service restart', async () => {
     const taskStore = new MemoryStore()
     const runStore = new MemoryRunStore()
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(okType)
     registry.register(failType)
     registry.register(workflowRunType)
@@ -709,7 +709,7 @@ describe('run context rules', () => {
   it('guards concurrent resume and allows cancelling a resumed run', async () => {
     const taskStore = new MemoryStore()
     const runStore = new MemoryRunStore()
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(okType)
     registry.register(failType)
     registry.register(workflowRunType)
@@ -789,7 +789,7 @@ describe('run context rules', () => {
     const taskStore = new MemoryStore()
     const runStore = new MemoryRunStore()
     const taskStateStore = new MemoryTaskRunStateStore()
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(okType)
     registry.register(failType)
     registry.register(workflowRunType)

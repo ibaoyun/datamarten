@@ -4,7 +4,7 @@ import type { AgentRunRequest } from '@datamarten/contracts'
 import {
   applyCommands,
   createNodeInstance,
-  NodeTypeRegistry,
+  CapabilityRegistry,
   recordParamSource,
   resolveParamTree,
   workflowSchema,
@@ -33,8 +33,8 @@ import {
   type WorkflowPlan,
 } from '../src/index.ts'
 
-function registry(): NodeTypeRegistry {
-  const types = new NodeTypeRegistry()
+function registry(): CapabilityRegistry {
+  const types = new CapabilityRegistry()
   registerBuiltinNodes(types)
   return types
 }

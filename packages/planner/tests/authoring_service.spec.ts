@@ -6,7 +6,7 @@ import { CapabilityCatalog } from '@datamarten/catalog'
 import type { AgentRunResult } from '@datamarten/contracts'
 import {
   EditConflictError,
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type TaskDocumentStore,
   type TaskMemoryEntry,
   type TaskMemoryStore,
@@ -46,8 +46,8 @@ class MemoryStore implements TaskDocumentStore {
   }
 }
 
-function registry(): NodeTypeRegistry {
-  const types = new NodeTypeRegistry()
+function registry(): CapabilityRegistry {
+  const types = new CapabilityRegistry()
   registerBuiltinNodes(types)
   return types
 }

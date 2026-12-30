@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   EditConflictError,
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeType,
   type TaskDocumentStore,
 } from '@datamarten/core'
@@ -122,7 +122,7 @@ const mcpCallType: NodeType = {
   tags: ['mcp'],
 }
 
-const registry = new NodeTypeRegistry()
+const registry = new CapabilityRegistry()
 registry.register(openType)
 registry.register(extractType)
 registry.register(scriptType)
@@ -157,7 +157,7 @@ describe('WorkflowService', () => {
 
   it('migrates legacy single selector to the get_element_html selector list', async () => {
     const store = new MemoryStore()
-    const testRegistry = new NodeTypeRegistry()
+    const testRegistry = new CapabilityRegistry()
     testRegistry.register(openType)
     testRegistry.register(extractType)
     testRegistry.register(scriptType)
@@ -430,7 +430,7 @@ describe('WorkflowService', () => {
       path: '/notices',
     })
 
-    const resourceRegistry = new NodeTypeRegistry()
+    const resourceRegistry = new CapabilityRegistry()
     resourceRegistry.register(apiMethodType)
     const source = new WorkflowService({
       store: new MemoryStore(),
@@ -592,7 +592,7 @@ describe('WorkflowService', () => {
       },
     ])
 
-    const resourceRegistry = new NodeTypeRegistry()
+    const resourceRegistry = new CapabilityRegistry()
     resourceRegistry.register(mcpCallType)
     const source = new WorkflowService({
       store: new MemoryStore(),

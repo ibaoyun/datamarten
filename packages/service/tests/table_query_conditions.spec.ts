@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createNodeInstance,
-  NodeTypeRegistry,
+  CapabilityRegistry,
   recordParamSource,
   resolveParamTree,
   type NodeType,
@@ -58,7 +58,7 @@ const queryType: NodeType = {
 
 describe('table_query conditions migration', () => {
   it('converts stored condition objects into children with resolved references', async () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(sourceType)
     registry.register(queryType)
     const store = new MemoryStore()

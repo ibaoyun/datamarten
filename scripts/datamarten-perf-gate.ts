@@ -7,7 +7,7 @@
  */
 
 import { performance } from 'node:perf_hooks'
-import { NodeTypeRegistry, type TaskDocumentStore } from '@datamarten/core'
+import { CapabilityRegistry, type TaskDocumentStore } from '@datamarten/core'
 import { registerBuiltinNodes } from '@datamarten/builtin'
 import { WorkflowService } from '@datamarten/service'
 
@@ -39,7 +39,7 @@ const BUDGETS = {
 }
 
 const started = performance.now()
-const capabilities = new NodeTypeRegistry()
+const capabilities = new CapabilityRegistry()
 registerBuiltinNodes(capabilities)
 const service = new WorkflowService({
   store: new MemoryStore(),

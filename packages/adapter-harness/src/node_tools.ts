@@ -8,8 +8,21 @@
  */
 
 import { createHash } from 'node:crypto'
-import type { NodeType, ParamFieldSpec, ParamTreeSpec } from '@datamarten/core'
+import {
+  DEFAULT_PLANNER_BUDGET,
+  PlannerCapabilityCardPresenter,
+  PlannerPromptRenderer,
+} from '@datamarten/catalog'
+import {
+  CapabilityDefinition,
+  isCapabilityDefinition,
+  type NodeType,
+  type ParamFieldSpec,
+  type ParamTreeSpec,
+} from '@datamarten/core'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+
+type CapabilityToolSource = NodeType | CapabilityDefinition
 
 /** Execute one capability on behalf of an agent tool call. */
 export type NodeToolExecutor = (
@@ -26,15 +39,16 @@ export function nodeTypeToolName(typeKey: string): string {
   return `dm_${sanitized.slice(0, 51)}_${digest}`
 }
 
-/** Build one Harness tool for a NodeType. */
+/** Build one Harness tool for a capability definition. */
 export function createNodeTypeTool(
-  type: NodeType,
+  type: CapabilityToolSource,
   execute: NodeToolExecutor,
 ): ToolDefinition {
+  const definition = normalizeCapabilitySource(type)
   return {
-    name: nodeTypeToolName(type.typeKey),
-    description: toolDescription(type),
-    parameters: paramTreeToJsonSchema(type.input),
+    name: nodeTypeToolName(definition.typeKey),
+    description: toolDescription(definition),
+    parameters: paramTreeToJsonSchema(definition.input),
     output: {
       schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [
@@ -46,7 +60,7 @@ export function createNodeTypeTool(
     },
     async execute(args, exec) {
       const value = await execute(
-        type.typeKey,
+        definition.typeKey,
         (args ?? {}) as Record<string, unknown>,
         exec.signal,
       )
@@ -60,22 +74,26 @@ export function createNodeTypeTool(
 
 /** Build tools for every capability in the iterable. */
 export function createNodeTypeTools(
-  types: Iterable<NodeType>,
+  types: Iterable<CapabilityToolSource>,
   execute: NodeToolExecutor,
 ): ToolDefinition[] {
   return [...types].map((type) => createNodeTypeTool(type, execute))
 }
 
-function toolDescription(type: NodeType): string {
-  const parts = [`${type.title}: ${type.description}`]
-  if (type.whenToUse != null && type.whenToUse.length > 0) {
-    parts.push(`When to use: ${type.whenToUse}`)
-  }
-  if (type.whenNotToUse != null && type.whenNotToUse.length > 0) {
-    parts.push(`When not to use: ${type.whenNotToUse}`)
-  }
-  parts.push(`Capability type key: ${type.typeKey}`)
-  return parts.join('\n')
+function normalizeCapabilitySource(
+  type: CapabilityToolSource,
+): CapabilityDefinition {
+  return isCapabilityDefinition(type)
+    ? type
+    : CapabilityDefinition.fromNodeType(type)
+}
+
+function toolDescription(definition: CapabilityDefinition): string {
+  const card = new PlannerCapabilityCardPresenter().present(definition)
+  const rendered = new PlannerPromptRenderer(DEFAULT_PLANNER_BUDGET).render(
+    card,
+  )
+  return `${rendered.text}\nCapability type key: ${definition.typeKey}`
 }
 
 function paramTreeToJsonSchema(tree: ParamTreeSpec): Record<string, unknown> {

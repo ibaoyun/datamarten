@@ -6,11 +6,10 @@ import {
   CapabilityCatalog,
   CapabilitySnapshot,
   DEFAULT_PLANNER_BUDGET,
-  LEGACY_COMPATIBLE_BUDGET,
   PlannerCapabilityCardPresenter,
   PlannerPromptRenderer,
 } from '@datamarten/catalog'
-import { NodeTypeRegistry, type NodeType } from '@datamarten/core'
+import { CapabilityRegistry, type NodeType } from '@datamarten/core'
 import { registerBuiltinNodes } from '@datamarten/builtin'
 import {
   BlueprintCandidateSelector,
@@ -23,58 +22,17 @@ import {
 } from '../src/index.ts'
 
 function builtinCatalog(): CapabilityCatalog {
-  const registry = new NodeTypeRegistry()
+  const registry = new CapabilityRegistry()
   registerBuiltinNodes(registry)
   return new CapabilityCatalog(registry)
 }
 
-/** Reference copy of the historical planner compaction for equivalence checks. */
-function legacyCompact(raw: string): string {
-  const lines = raw.split('\n')
-  const out: string[] = []
-  for (const line of lines) {
-    if (out.length === 0) {
-      out.push(line)
-      continue
-    }
-    if (
-      line.startsWith('Group:') ||
-      line.startsWith('When not to use:') ||
-      line.startsWith('Properties:') ||
-      line.startsWith('Side effects:') ||
-      line.startsWith('Tags:') ||
-      line.startsWith('Example:')
-    ) {
-      continue
-    }
-    if (line.startsWith('When to use:')) {
-      out.push(line.slice(0, 160))
-      continue
-    }
-    if (line.startsWith('Input:') || line.startsWith('Output:')) {
-      const stripped = line
-        .replace(/\s*\[[^\]]*\]/gu, '')
-        .replace(/\s+/gu, ' ')
-        .trim()
-      const limit = line.startsWith('Input:') ? 620 : 260
-      out.push(
-        stripped.length > limit ? `${stripped.slice(0, limit)}…` : stripped,
-      )
-      continue
-    }
-    if (out.length === 1) {
-      out.push(line.slice(0, 180))
-    }
-  }
-  return out.join('\n')
-}
-
 describe('capability snapshots and presenters', () => {
-  it('keeps every built-in planner card byte-identical to legacy rendering', () => {
+  it('renders structured cards for every built-in capability', () => {
     const catalog = builtinCatalog()
     const snapshot = catalog.snapshot()
     const presenter = new PlannerCapabilityCardPresenter()
-    const renderer = new PlannerPromptRenderer(LEGACY_COMPATIBLE_BUDGET)
+    const renderer = new PlannerPromptRenderer(DEFAULT_PLANNER_BUDGET)
     for (const summary of catalog.list()) {
       const definition = snapshot.definition(summary.typeKey)
       expect(definition, summary.typeKey).toBeDefined()
@@ -82,9 +40,12 @@ describe('capability snapshots and presenters', () => {
       expect(card.inputs.length, summary.typeKey).toBe(
         definition!.inputSchema.fields.length,
       )
-      expect(renderer.render(card).text, summary.typeKey).toBe(
-        legacyCompact(catalog.describe(summary.typeKey)),
+      const rendered = renderer.render(card).text
+      expect(rendered, summary.typeKey).toContain(
+        `${summary.typeKey} — ${summary.title}`,
       )
+      expect(rendered, summary.typeKey).toContain('Input:')
+      expect(rendered, summary.typeKey).toContain('Output:')
     }
   })
 
@@ -186,12 +147,12 @@ describe('capability snapshots and presenters', () => {
     expect(rendered.truncation.omittedSections).not.toContain('whenNotToUse')
   })
 
-  it('renders the blueprint capability directory identically to legacy text', () => {
+  it('renders the blueprint capability directory in the expected format', () => {
     const catalog = builtinCatalog()
     const snapshot = catalog.snapshot()
     const view = new BlueprintDirectoryPresenter().present(snapshot)
     const rendered = new BlueprintDirectoryRenderer().render(view)
-    const legacy = catalog
+    const expected = catalog
       .groups()
       .map(
         (group) =>
@@ -202,12 +163,12 @@ describe('capability snapshots and presenters', () => {
             .join(', ')}`,
       )
       .join('\n')
-    expect(rendered).toBe(legacy)
-    expect(capabilityDirectoryText(catalog)).toBe(legacy)
+    expect(rendered).toBe(expected)
+    expect(capabilityDirectoryText(catalog)).toBe(expected)
   })
 
   it('freezes capability snapshots across registry and component updates', () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registerBuiltinNodes(registry)
     const catalog = new CapabilityCatalog(registry)
     const snapshot = catalog.snapshot()

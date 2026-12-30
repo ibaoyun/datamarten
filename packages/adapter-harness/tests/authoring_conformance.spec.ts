@@ -2,7 +2,7 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CapabilityCatalog } from '@datamarten/catalog'
 import type { AgentRunResult } from '@datamarten/contracts'
-import { NodeTypeRegistry, type TaskDocumentStore } from '@datamarten/core'
+import { CapabilityRegistry, type TaskDocumentStore } from '@datamarten/core'
 import { registerBuiltinNodes } from '@datamarten/builtin'
 import {
   AuthoringService,
@@ -65,7 +65,7 @@ async function fixture(): Promise<{
   taskId: string
   workflowId: string
 }> {
-  const capabilities = new NodeTypeRegistry()
+  const capabilities = new CapabilityRegistry()
   registerBuiltinNodes(capabilities)
   const service = new WorkflowService({
     store: new MemoryStore(),

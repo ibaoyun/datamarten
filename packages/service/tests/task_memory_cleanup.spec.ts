@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type TaskDocumentStore,
 } from '@datamarten/core'
 import { FileTaskMemoryStore } from '@datamarten/storage'
@@ -44,7 +44,7 @@ describe('task memory lifecycle', () => {
     const memories = new FileTaskMemoryStore(dir)
     const service = new WorkflowService({
       store: new MemoryStore(),
-      capabilities: new NodeTypeRegistry(),
+      capabilities: new CapabilityRegistry(),
       taskMemories: memories,
     })
     const task = await service.createTask({ name: 'memory delete' })

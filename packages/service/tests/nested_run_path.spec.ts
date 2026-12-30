@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeType,
   type RunRecord,
   type TaskDocumentStore,
@@ -66,7 +66,7 @@ describe('nested run task list path', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(okType)
     registry.register(workflowRunType)
     const service = new WorkflowService({

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type TaskDocumentStore,
 } from '@datamarten/core'
 import {
@@ -38,7 +38,7 @@ class MemoryUiState implements UiStateStore {
 function makeService(uiState: UiStateStore) {
   return new WorkflowService({
     store: new MemoryTaskStore(),
-    capabilities: new NodeTypeRegistry(),
+    capabilities: new CapabilityRegistry(),
     uiState,
   })
 }

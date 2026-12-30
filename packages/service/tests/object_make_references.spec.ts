@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createNodeInstance,
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeType,
   type TaskDocumentStore,
 } from '@datamarten/core'
@@ -51,7 +51,7 @@ const objectMakeType: NodeType = {
 }
 
 function setup() {
-  const registry = new NodeTypeRegistry()
+  const registry = new CapabilityRegistry()
   registry.register(sourceType)
   registry.register(objectMakeType)
   const store = new MemoryStore()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   NodeUpgradeRegistry,
   createNodeInstance,
   type NodeType,
@@ -46,7 +46,7 @@ const demoType: NodeType = {
 }
 
 function setup(upgrades?: NodeUpgradeRegistry) {
-  const registry = new NodeTypeRegistry()
+  const registry = new CapabilityRegistry()
   registry.register(demoType)
   const store = new MemoryStore()
   let sequence = 0

@@ -13,7 +13,7 @@ import type {
   AgentRuntime,
   AgentRuntimeEvent,
 } from '@datamarten/contracts'
-import type { NodeType } from '@datamarten/core'
+import type { CapabilityDefinition, NodeType } from '@datamarten/core'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import type {
@@ -54,7 +54,7 @@ export class AgentRuntimeError extends Error {
 
 /** NodeType lookup for tool exposure. */
 export interface NodeToolOptions {
-  get(typeKey: string): NodeType | undefined
+  get(typeKey: string): NodeType | CapabilityDefinition | undefined
 }
 
 /** Construction options for the Harness agent runtime. */

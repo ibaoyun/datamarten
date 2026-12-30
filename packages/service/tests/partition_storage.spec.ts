@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeType,
   type RunRecord,
 } from '@datamarten/core'
@@ -53,7 +53,7 @@ async function waitCompleted(
 async function setup() {
   const dataDir = await mkdtemp(join(tmpdir(), 'datamarten-partition-'))
   dirs.push(dataDir)
-  const capabilities = new NodeTypeRegistry()
+  const capabilities = new CapabilityRegistry()
   capabilities.register(okType)
   const service = new WorkflowService({
     store: new FileTaskDocumentStore(dataDir),

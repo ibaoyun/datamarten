@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeType,
   type TaskDocumentStore,
 } from '@datamarten/core'
@@ -50,7 +50,7 @@ describe('singleton service core', () => {
   it('routes CLI/MCP operations to the advertised core endpoint', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'datamarten-singleton-'))
     dirs.push(dir)
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(okType)
     const calls: string[] = []
     const service = new WorkflowService({

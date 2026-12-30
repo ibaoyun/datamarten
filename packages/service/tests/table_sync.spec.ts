@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
-import { NodeTypeRegistry, type TaskDocumentStore } from '@datamarten/core'
+import { CapabilityRegistry, type TaskDocumentStore } from '@datamarten/core'
 import { TaskTableProvider } from '@datamarten/dataset'
 import { WorkflowService } from '../src/index.ts'
 
@@ -33,7 +33,7 @@ describe('task table sync', () => {
       const tables = new TaskTableProvider(dir)
       const service = new WorkflowService({
         store: new MemoryStore(),
-        capabilities: new NodeTypeRegistry(),
+        capabilities: new CapabilityRegistry(),
         tables,
         idFactory: (() => {
           let sequence = 0

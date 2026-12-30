@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NodeTypeRegistry, type TaskDocumentStore, type WebApiMethod } from '@datamarten/core'
+import { CapabilityRegistry, type TaskDocumentStore, type WebApiMethod } from '@datamarten/core'
 import { WorkflowService } from '../src/index.ts'
 
 class MemoryStore implements TaskDocumentStore {
@@ -22,8 +22,8 @@ class MemoryStore implements TaskDocumentStore {
   }
 }
 
-function registry(): NodeTypeRegistry {
-  const types = new NodeTypeRegistry()
+function registry(): CapabilityRegistry {
+  const types = new CapabilityRegistry()
   types.register({
     typeKey: 'api.method',
     title: 'WebAPI 方法调用',

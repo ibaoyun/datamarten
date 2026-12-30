@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   buildParamTree,
   createNodeInstance,
   nodeInputSlots,
@@ -81,7 +81,7 @@ describe('node capabilities', () => {
   })
 
   it('registers, queries and unregisters capabilities', () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(openType)
 
     expect(registry.has('browser.open')).toBe(true)

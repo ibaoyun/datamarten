@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   EditConflictError,
   EditError,
-  NodeTypeRegistry,
+  CapabilityRegistry,
   applyCommands,
   buildParamTree,
   nodeInstanceSchema,
@@ -56,7 +56,7 @@ const conditionType: NodeType = {
   ],
 }
 
-const registry = new NodeTypeRegistry()
+const registry = new CapabilityRegistry()
 registry.register(openType)
 registry.register(extractType)
 registry.register(conditionType)

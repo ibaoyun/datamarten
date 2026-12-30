@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { registerBuiltinNodes } from '@datamarten/builtin'
-import { NodeTypeRegistry, type TaskDocumentStore } from '@datamarten/core'
+import { CapabilityRegistry, type TaskDocumentStore } from '@datamarten/core'
 import {
   ComponentManager,
   NodeExecutorRegistry,
@@ -59,7 +59,7 @@ async function call(
 describe('components API', () => {
   it('creates, lists, updates, refreshes, and deletes components', async () => {
     root = await mkdtemp(join(tmpdir(), 'datamarten-components-api-'))
-    const capabilities = new NodeTypeRegistry()
+    const capabilities = new CapabilityRegistry()
     registerBuiltinNodes(capabilities)
     const executors = new NodeExecutorRegistry()
     const service = new WorkflowService({

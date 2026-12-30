@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeType,
   type TaskDocumentStore,
 } from '@datamarten/core'
@@ -130,7 +130,7 @@ let server: StandaloneServerHandle
 const chat = new FakeChatBridge()
 
 beforeEach(async () => {
-  const registry = new NodeTypeRegistry()
+  const registry = new CapabilityRegistry()
   registry.register(openType)
   const workflowService = new WorkflowService({
     store: new MemoryStore(),
@@ -508,7 +508,7 @@ describe('workflow API', () => {
 
     const root = await mkdtemp(join(tmpdir(), 'dm-data-root-'))
     const directory = join(root, 'tasks')
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(openType)
     const service = new WorkflowService({
       store: new MemoryStore(),

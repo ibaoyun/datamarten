@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeExecutor,
   type NodeType,
   type TaskDocumentStore,
@@ -55,7 +55,7 @@ let executorCalls = 0
 beforeEach(async () => {
   gate = undefined
   executorCalls = 0
-  const registry = new NodeTypeRegistry()
+  const registry = new CapabilityRegistry()
   registry.register(okType)
   const executor: NodeExecutor = {
     async execute({ input }) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   NodeUpgradeRegistry,
   WORKFLOW_SCHEMA_VERSION,
   renameParamChild,
@@ -81,8 +81,8 @@ function workflow(nodes: NodeInstance[]): Workflow {
   }
 }
 
-function capabilities(...types: NodeType[]): NodeTypeRegistry {
-  const registry = new NodeTypeRegistry()
+function capabilities(...types: NodeType[]): CapabilityRegistry {
+  const registry = new CapabilityRegistry()
   for (const type of types) registry.register(type)
   return registry
 }

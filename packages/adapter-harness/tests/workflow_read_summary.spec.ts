@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildWorkflowReadModel,
-  NodeTypeRegistry,
+  CapabilityRegistry,
   workflowSchema,
 } from '@datamarten/core'
 import { registerBuiltinNodes } from '@datamarten/builtin'
@@ -23,7 +23,7 @@ import {
 
 describe('workflow read summary', () => {
   it('keeps every node id and connection while dropping bulky outlines', () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registerBuiltinNodes(registry)
     const workflow = workflowSchema.parse({
       id: 'wf',
@@ -125,7 +125,7 @@ describe('workflow read summary', () => {
   })
 
   it('traverses connections and references incrementally', () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registerBuiltinNodes(registry)
     const workflow = workflowSchema.parse({
       id: 'wf-graph',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   createNodeInstance,
   nodeOutputSlots,
   type TaskDocumentStore,
@@ -34,7 +34,7 @@ class MemoryStore implements TaskDocumentStore {
 }
 
 function setup() {
-  const registry = new NodeTypeRegistry()
+  const registry = new CapabilityRegistry()
   registerBuiltinNodes(registry)
   const store = new MemoryStore()
   let sequence = 0

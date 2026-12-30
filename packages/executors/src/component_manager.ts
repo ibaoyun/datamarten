@@ -10,7 +10,7 @@ import {
   removeParamChild,
   renameParamChild,
   type NodeMigrationOutcome,
-  type NodeTypeRegistry,
+  type CapabilityRegistry,
   type NodeUpgradeRegistry,
 } from '@datamarten/core'
 import {
@@ -39,7 +39,7 @@ export interface ComponentChange {
 
 export interface ComponentManagerOptions {
   directory: string
-  capabilities: NodeTypeRegistry
+  capabilities: CapabilityRegistry
   executors?: NodeExecutorRegistry[]
   nodeUpgrades?: NodeUpgradeRegistry
   onChange?: (change: ComponentChange) => void

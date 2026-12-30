@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CapabilityCatalog } from '@datamarten/catalog'
 import type { AgentRunResult } from '@datamarten/contracts'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type TaskDocumentStore,
 } from '@datamarten/core'
 import { registerBuiltinNodes } from '@datamarten/builtin'
@@ -54,7 +54,7 @@ let server: StandaloneServerHandle
 let service: WorkflowService
 
 beforeEach(async () => {
-  const capabilities = new NodeTypeRegistry()
+  const capabilities = new CapabilityRegistry()
   registerBuiltinNodes(capabilities)
   service = new WorkflowService({
     store: new MemoryStore(),

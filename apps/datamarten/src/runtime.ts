@@ -11,7 +11,7 @@ import {
   seedExampleWorkflow,
 } from '@datamarten/builtin'
 import { TaskTableProvider } from '@datamarten/dataset'
-import { CapabilityRegistry, type NodeTypeRegistry } from '@datamarten/core'
+import { CapabilityRegistry } from '@datamarten/core'
 import {
   createBuiltinExecutorRegistry,
   type NodeExecutorRegistry,
@@ -40,7 +40,7 @@ export interface DataMartenRuntime {
   dataDir: string
   componentsDir: string
   pwProfilesDir: string
-  capabilities: NodeTypeRegistry
+  capabilities: CapabilityRegistry
   executors: NodeExecutorRegistry
   workflowService: WorkflowService
   seeded?: TaskView

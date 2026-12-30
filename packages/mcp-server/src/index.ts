@@ -14,7 +14,7 @@ import {
   registerBuiltinNodes,
 } from '@datamarten/builtin'
 import { CapabilityCatalog } from '@datamarten/catalog'
-import { NodeTypeRegistry, type RunRecord } from '@datamarten/core'
+import { CapabilityRegistry, type RunRecord } from '@datamarten/core'
 import { AuthoringService } from '@datamarten/planner'
 import { createBuiltinExecutorRegistry } from '@datamarten/executors'
 import type { AgentRuntime } from '@datamarten/contracts'
@@ -58,7 +58,7 @@ export function createMcpService(
 ): {
   service: WorkflowService
   dataDir: string
-  capabilities: NodeTypeRegistry
+  capabilities: CapabilityRegistry
   authoringService?: AuthoringService
 } {
   const paths = resolveDataMartenPaths({
@@ -66,7 +66,7 @@ export function createMcpService(
     ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
   })
   const dataDir = paths.dataDir
-  const capabilities = new NodeTypeRegistry()
+  const capabilities = new CapabilityRegistry()
   registerBuiltinNodes(capabilities)
   const resolveTaskDir = (taskId: string): Promise<string> =>
     resolveTaskDirectory(dataDir, taskId)

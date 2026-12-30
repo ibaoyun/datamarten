@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeType,
   type RunRecord,
   type TaskDocumentStore,
@@ -54,8 +54,8 @@ const okType: NodeType = {
   properties: { fields: [] },
 }
 
-function registry(): NodeTypeRegistry {
-  const value = new NodeTypeRegistry()
+function registry(): CapabilityRegistry {
+  const value = new CapabilityRegistry()
   value.register(okType)
   return value
 }

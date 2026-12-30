@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   createNodeInstance,
   type TaskDocumentStore,
 } from '@datamarten/core'
@@ -30,7 +30,7 @@ class MemoryStore implements TaskDocumentStore {
 describe('object_merge reference wrapper migration', () => {
   it('converts stored {ref} array items into reference params on load', async () => {
     const store = new MemoryStore()
-    const capabilities = new NodeTypeRegistry()
+    const capabilities = new CapabilityRegistry()
     registerBuiltinNodes(capabilities)
     const service = new WorkflowService({ store, capabilities })
     const task = await service.createTask({ id: 'task-merge', name: 'merge' })
@@ -96,7 +96,7 @@ describe('object_merge reference wrapper migration', () => {
 
   it('restores editor metadata on array reference leaves saved without it', async () => {
     const store = new MemoryStore()
-    const capabilities = new NodeTypeRegistry()
+    const capabilities = new CapabilityRegistry()
     registerBuiltinNodes(capabilities)
     const service = new WorkflowService({ store, capabilities })
     const task = await service.createTask({ id: 'task-editor', name: 'merge' })

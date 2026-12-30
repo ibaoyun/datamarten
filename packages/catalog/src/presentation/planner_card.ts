@@ -43,21 +43,6 @@ export interface PromptBudget {
 }
 
 /**
- * Budget reproducing the historical planner capability text byte-for-byte.
- * It intentionally omits field details and secondary guidance sections.
- */
-export const LEGACY_COMPATIBLE_BUDGET: PromptBudget = {
-  summaryMaxChars: 180,
-  whenToUseMaxChars: 160,
-  inputMaxChars: 620,
-  outputMaxChars: 260,
-  includeWhenNotToUse: false,
-  includeFieldDetails: false,
-  includeExamples: false,
-  includeNotes: false,
-}
-
-/**
  * Default planner budget: keeps required field documentation and secondary
  * guidance visible while bounding large cards. Examples stay out of the main
  * prompt to control context size.
@@ -114,90 +99,11 @@ export class PlannerCapabilityCardPresenter {
 export class PlannerPromptRenderer {
   readonly budget: PromptBudget
 
-  constructor(budget: PromptBudget = LEGACY_COMPATIBLE_BUDGET) {
+  constructor(budget: PromptBudget = DEFAULT_PLANNER_BUDGET) {
     this.budget = budget
   }
 
   render(card: PlannerCapabilityCard): RenderedPlannerCapabilityCard {
-    return this.budget.includeFieldDetails ||
-      this.budget.includeWhenNotToUse ||
-      this.budget.includeExamples ||
-      this.budget.includeNotes
-      ? this.renderStructured(card)
-      : this.renderLegacy(card)
-  }
-
-  private renderLegacy(card: PlannerCapabilityCard): RenderedPlannerCapabilityCard {
-    // Transitional shim: reconstruct the historical description lines and apply
-    // the same compaction rules so existing planner prompts stay byte-identical.
-    const rawLines: string[] = [
-      `${card.typeKey} — ${card.title}`,
-      card.summary,
-    ]
-    if (card.whenToUse !== undefined) {
-      rawLines.push(`When to use: ${card.whenToUse}`)
-    }
-    rawLines.push(`Input: ${formatLegacyFieldsWithDetails(card.inputs)}`)
-    rawLines.push(`Output: ${formatLegacyFieldsWithDetails(card.outputs)}`)
-
-    const lines: string[] = []
-    let summaryTruncated = false
-    let whenToUseTruncated = false
-    let inputTruncated = false
-    let outputTruncated = false
-    for (const line of rawLines) {
-      if (lines.length === 0) {
-        lines.push(line)
-        continue
-      }
-      if (line.startsWith('When to use:')) {
-        whenToUseTruncated = line.length > this.budget.whenToUseMaxChars
-        lines.push(line.slice(0, this.budget.whenToUseMaxChars))
-        continue
-      }
-      if (line.startsWith('Input:') || line.startsWith('Output:')) {
-        const stripped = line
-          .replace(/\s*\[[^\]]*\]/gu, '')
-          .replace(/\s+/gu, ' ')
-          .trim()
-        const limit = line.startsWith('Input:')
-          ? this.budget.inputMaxChars
-          : this.budget.outputMaxChars
-        const truncated = stripped.length > limit
-        if (line.startsWith('Input:')) inputTruncated = truncated
-        else outputTruncated = truncated
-        lines.push(truncated ? `${stripped.slice(0, limit)}…` : stripped)
-        continue
-      }
-      if (lines.length === 1) {
-        summaryTruncated = line.length > this.budget.summaryMaxChars
-        lines.push(line.slice(0, this.budget.summaryMaxChars))
-      }
-    }
-
-    const omittedSections: string[] = []
-    if (card.whenNotToUse !== undefined) omittedSections.push('whenNotToUse')
-    if (card.notes.length > 0) omittedSections.push('notes')
-    if (card.constraints.length > 0) omittedSections.push('constraints')
-    if (card.examples.length > 0) omittedSections.push('examples')
-
-    return {
-      typeKey: card.typeKey,
-      text: lines.join('\n'),
-      truncation: {
-        summaryTruncated,
-        whenToUseTruncated,
-        inputTruncated,
-        outputTruncated,
-        omittedSections,
-        fieldsTruncated: collectOmittedFieldDetails(card),
-      },
-    }
-  }
-
-  private renderStructured(
-    card: PlannerCapabilityCard,
-  ): RenderedPlannerCapabilityCard {
     const lines: string[] = [`${card.typeKey} — ${card.title}`]
     const summaryTruncated = card.summary.length > this.budget.summaryMaxChars
     lines.push(
@@ -281,40 +187,6 @@ function toFieldCards(
     options: field.options,
     children: toFieldCards(field.children),
   }))
-}
-
-function formatLegacyFieldsWithDetails(
-  fields: readonly PlannerFieldCard[],
-): string {
-  if (fields.length === 0) return '(none)'
-  return fields
-    .map((field) => {
-      const required = field.required ? '!' : ''
-      const children =
-        field.children.length > 0
-          ? `{${formatLegacyFieldsWithDetails(field.children)}}`
-          : ''
-      const details: string[] = []
-      if (field.title !== undefined && field.title.trim().length > 0) {
-        details.push(field.title)
-      }
-      if (field.options !== undefined && field.options.length > 0) {
-        details.push(`options=${field.options.join('|')}`)
-      }
-      if (field.defaultValue !== undefined) {
-        details.push(`default=${JSON.stringify(field.defaultValue)}`)
-      }
-      if (
-        field.description !== undefined &&
-        field.description.trim().length > 0
-      ) {
-        details.push(field.description)
-      }
-      return `${field.name}:${field.valueType}${required}${children}${
-        details.length > 0 ? ` [${details.join('; ')}]` : ''
-      }`
-    })
-    .join(', ')
 }
 
 function formatStructuredFields(

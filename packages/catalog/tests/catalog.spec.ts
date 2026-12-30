@@ -157,13 +157,6 @@ describe('capability catalog', () => {
     expect(catalog.search({ text: 'browser', limit: 1 })).toHaveLength(1)
   })
 
-  it('describes a capability for prompts', () => {
-    const text = catalog.describe('browser.open')
-    expect(text).toContain('browser.open — 打开页面')
-    expect(text).toContain('url:string!')
-    expect(text).toContain('When to use: 需要先加载页面时。')
-    expect(text).toContain('Example: 打开产品页')
-  })
   it('groups capabilities by category and subcategory', () => {
     const groups = catalog.groups()
     const browser = groups.find((group) => group.category === 'browser')

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CapabilityCatalog } from '@datamarten/catalog'
-import { NodeTypeRegistry } from '@datamarten/core'
+import { CapabilityRegistry } from '@datamarten/core'
 import { registerBuiltinNodes } from '@datamarten/builtin'
 import {
   buildPlannerPrompt,
@@ -18,7 +18,7 @@ import {
 } from '../src/index.ts'
 
 function catalog(): CapabilityCatalog {
-  const types = new NodeTypeRegistry()
+  const types = new CapabilityRegistry()
   registerBuiltinNodes(types)
   return new CapabilityCatalog(types)
 }

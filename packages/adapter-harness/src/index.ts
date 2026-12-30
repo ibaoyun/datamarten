@@ -621,9 +621,9 @@ async function createHostRuntime(
   })
   const executable = new Map(
     capabilities
-      .list()
-      .filter((type) => toolExecutors.has(type.typeKey))
-      .map((type) => [type.typeKey, type]),
+      .listDefinitions()
+      .filter((definition) => toolExecutors.has(definition.typeKey))
+      .map((definition) => [definition.typeKey, definition]),
   )
 
   const agentRuntime = new HarnessAgentRuntime(ctx, {
@@ -719,9 +719,9 @@ async function createHostRuntime(
   })
   const refreshComponents = async (): Promise<void> => {
     await componentManager.refresh()
-    for (const type of capabilities.list()) {
-      if (toolExecutors.has(type.typeKey)) {
-        executable.set(type.typeKey, type)
+    for (const definition of capabilities.listDefinitions()) {
+      if (toolExecutors.has(definition.typeKey)) {
+        executable.set(definition.typeKey, definition)
       }
     }
   }

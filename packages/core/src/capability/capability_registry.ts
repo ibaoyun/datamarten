@@ -154,6 +154,3 @@ function normalizeDefinition(
   if (isCapabilityDefinition(value)) return value
   return CapabilityDefinition.fromNodeType(nodeTypeSchema.parse(value))
 }
-
-/** Backwards-compatible name for the mutable capability registry. */
-export { CapabilityRegistry as NodeTypeRegistry }

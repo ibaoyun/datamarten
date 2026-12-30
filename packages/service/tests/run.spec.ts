@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeExecutor,
   type NodeType,
   type RunRecord,
@@ -39,7 +39,7 @@ const okType: NodeType = {
   properties: { fields: [] },
 }
 
-const registry = new NodeTypeRegistry()
+const registry = new CapabilityRegistry()
 registry.register(okType)
 
 const failType: NodeType = {

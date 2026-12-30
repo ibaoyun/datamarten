@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeType,
   type TaskDocumentStore,
 } from '@datamarten/core'
@@ -40,7 +40,7 @@ const ffmpegType: NodeType = {
 
 describe('FFmpeg outputFile migration', () => {
   it('splits legacy full paths into path and filename', async () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(ffmpegType)
     const store = new MemoryStore()
     const service = new WorkflowService({
@@ -73,7 +73,7 @@ describe('FFmpeg outputFile migration', () => {
   })
 
   it('moves bare legacy file names into filename only', async () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(ffmpegType)
     const store = new MemoryStore()
     const service = new WorkflowService({

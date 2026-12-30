@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   NodeUpgradeRegistry,
   WORKFLOW_SCHEMA_VERSION,
   createNodeInstance,
@@ -57,7 +57,7 @@ function context(
 describe('component store and manager', () => {
   it('creates, lists, updates, executes, and removes a component', async () => {
     const directory = await tempDir()
-    const capabilities = new NodeTypeRegistry()
+    const capabilities = new CapabilityRegistry()
     const executors = new NodeExecutorRegistry()
     const changes: string[] = []
     const manager = new ComponentManager({
@@ -143,7 +143,7 @@ describe('component store and manager', () => {
 
   it('supports declarative component schema migrations', async () => {
     const directory = await tempDir()
-    const capabilities = new NodeTypeRegistry()
+    const capabilities = new CapabilityRegistry()
     const executors = new NodeExecutorRegistry()
     const upgrades = new NodeUpgradeRegistry()
     const manager = new ComponentManager({
@@ -260,7 +260,7 @@ console.log(JSON.stringify({ ok: true }))
 
   it('reports script failures and non-object stdout', async () => {
     const directory = await tempDir()
-    const capabilities = new NodeTypeRegistry()
+    const capabilities = new CapabilityRegistry()
     const executors = new NodeExecutorRegistry()
     const manager = new ComponentManager({
       directory,

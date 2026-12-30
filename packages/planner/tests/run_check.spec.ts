@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   workflowSchema,
   type TaskDocumentStore,
   type Workflow,
@@ -37,7 +37,7 @@ class MemoryStore implements TaskDocumentStore {
 }
 
 function setup() {
-  const capabilities = new NodeTypeRegistry()
+  const capabilities = new CapabilityRegistry()
   registerBuiltinNodes(capabilities)
   const executors = createBuiltinExecutorRegistry()
   const service = new WorkflowService({

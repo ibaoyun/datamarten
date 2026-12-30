@@ -11,7 +11,7 @@ import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { registerBuiltinNodes } from '@datamarten/builtin'
-import { NodeTypeRegistry } from '@datamarten/core'
+import { CapabilityRegistry } from '@datamarten/core'
 import { TableStore, type DatasetField } from '@datamarten/dataset'
 import { WorkflowService } from '@datamarten/service'
 import { FileTaskDocumentStore } from '@datamarten/storage'
@@ -110,7 +110,7 @@ export async function importLegacyTask(
   options: LegacyImportOptions,
 ): Promise<LegacyImportReport> {
   const legacy = await readLegacyTask(options.tskPath)
-  const capabilities = new NodeTypeRegistry()
+  const capabilities = new CapabilityRegistry()
   registerBuiltinNodes(capabilities)
   const service = new WorkflowService({
     store: new FileTaskDocumentStore(options.dataDir),

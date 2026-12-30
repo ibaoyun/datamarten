@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createNodeInstance,
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type NodeType,
   type TaskDocumentStore,
 } from '@datamarten/core'
@@ -55,7 +55,7 @@ const workflowRunType: NodeType = {
 
 describe('workflow parameter updates', () => {
   it('stores workflow params and syncs flow.return input fields', async () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(returnType)
     const service = new WorkflowService({
       store: new MemoryStore(),
@@ -109,7 +109,7 @@ describe('workflow parameter updates', () => {
   })
 
   it('returns declared workflow output params from a nested flow.return', async () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(returnType)
     registry.register(okType)
     registry.register(workflowRunType)
@@ -200,7 +200,7 @@ describe('workflow parameter updates', () => {
     })
   })
   it('injects workflow input parameters into root and standalone node runs', async () => {
-    const registry = new NodeTypeRegistry()
+    const registry = new CapabilityRegistry()
     registry.register(returnType)
     registry.register(okType)
     registry.register(workflowRunType)

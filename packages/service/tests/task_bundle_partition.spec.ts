@@ -2,7 +2,7 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { NodeTypeRegistry } from '@datamarten/core'
+import { CapabilityRegistry } from '@datamarten/core'
 import { TaskTableProvider } from '@datamarten/dataset'
 import {
   FilePartitionStore,
@@ -41,7 +41,7 @@ async function createService(): Promise<{
   roots.push({ dir: dataDir, provider })
   const service = new WorkflowService({
     store: new FileTaskDocumentStore(dataDir),
-    capabilities: new NodeTypeRegistry(),
+    capabilities: new CapabilityRegistry(),
     tables: provider,
     partitions: new FilePartitionStore(join(dataDir, 'partitions.json')),
     dataDir,

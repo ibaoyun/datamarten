@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CapabilityCatalog } from '@datamarten/catalog'
 import type { AgentRunResult } from '@datamarten/contracts'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   type TaskDocumentStore,
 } from '@datamarten/core'
 import { registerBuiltinNodes } from '@datamarten/builtin'
@@ -34,8 +34,8 @@ class MemoryStore implements TaskDocumentStore {
   }
 }
 
-function registry(): NodeTypeRegistry {
-  const types = new NodeTypeRegistry()
+function registry(): CapabilityRegistry {
+  const types = new CapabilityRegistry()
   registerBuiltinNodes(types)
   return types
 }

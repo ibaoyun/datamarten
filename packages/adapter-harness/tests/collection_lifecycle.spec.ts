@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  NodeTypeRegistry,
+  CapabilityRegistry,
   workflowSchema,
   type RunRecord,
   type TaskDocumentStore,
@@ -45,7 +45,7 @@ afterEach(async () => {
 
 async function setup() {
   const dir = await mkdtemp(join(tmpdir(), 'datamarten-collection-'))
-  const types = new NodeTypeRegistry()
+  const types = new CapabilityRegistry()
   registerBuiltinNodes(types)
   const provider = new TaskTableProvider(dir)
   const executors = createBuiltinExecutorRegistry({ dataDir: dir })
