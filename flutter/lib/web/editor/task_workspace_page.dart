@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -95,6 +97,11 @@ class _TaskWorkspacePageState extends State<TaskWorkspacePage> {
   );
   late String _query = widget.initialQuery;
   late String _partitionFilter = widget.initialPartition;
+  final ScrollController _taskScrollController = ScrollController();
+  final GlobalKey _taskListAreaKey = GlobalKey();
+  final Map<String, GlobalKey> _taskCardKeys = <String, GlobalKey>{};
+  Timer? _taskAutoScrollTimer;
+  int _taskAutoScrollDirection = 0;
 
   @override
   void didUpdateWidget(covariant TaskWorkspacePage oldWidget) {
@@ -107,6 +114,8 @@ class _TaskWorkspacePageState extends State<TaskWorkspacePage> {
 
   @override
   void dispose() {
+    _stopTaskAutoScroll();
+    _taskScrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -137,21 +146,67 @@ class _TaskWorkspacePageState extends State<TaskWorkspacePage> {
     }).toList();
   }
 
-  void _reorderVisibleTasks(
+  void _moveVisibleTask(
     List<TaskSummary> visible,
     int oldIndex,
-    int newIndex,
+    int targetIndex,
   ) {
     if (oldIndex < 0 || oldIndex >= visible.length) return;
+    if (targetIndex < 0 || targetIndex >= visible.length) return;
+    if (oldIndex == targetIndex) return;
     final visibleIds = visible.map((task) => task.id).toSet();
     final reorderedVisible = List<TaskSummary>.from(visible);
     final moved = reorderedVisible.removeAt(oldIndex);
-    final insertIndex = newIndex.clamp(0, reorderedVisible.length);
+    final insertIndex = targetIndex.clamp(0, reorderedVisible.length);
     reorderedVisible.insert(insertIndex, moved);
     final hidden = widget.tasks
         .where((task) => !visibleIds.contains(task.id))
         .toList();
     widget.onReorder?.call([...reorderedVisible, ...hidden]);
+  }
+
+  GlobalKey _taskCardKey(TaskSummary task) =>
+      _taskCardKeys.putIfAbsent(task.id, () => GlobalKey());
+
+  void _updateTaskAutoScroll(Offset globalPosition) {
+    final renderObject = _taskListAreaKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox) return;
+    final local = renderObject.globalToLocal(globalPosition);
+    final int direction;
+    if (local.dy < 56) {
+      direction = -1;
+    } else if (local.dy > renderObject.size.height - 56) {
+      direction = 1;
+    } else {
+      direction = 0;
+    }
+    _taskAutoScrollDirection = direction;
+    if (direction == 0) {
+      _stopTaskAutoScroll();
+      return;
+    }
+    _taskAutoScrollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) {
+        if (!_taskScrollController.hasClients ||
+            _taskAutoScrollDirection == 0) {
+          return;
+        }
+        final position = _taskScrollController.position;
+        final next = (position.pixels + _taskAutoScrollDirection * 10)
+            .clamp(position.minScrollExtent, position.maxScrollExtent)
+            .toDouble();
+        if (next != position.pixels) {
+          _taskScrollController.jumpTo(next);
+        }
+      },
+    );
+  }
+
+  void _stopTaskAutoScroll() {
+    _taskAutoScrollTimer?.cancel();
+    _taskAutoScrollTimer = null;
+    _taskAutoScrollDirection = 0;
   }
 
   String _partitionName(TaskSummary task) {
@@ -287,24 +342,26 @@ class _TaskWorkspacePageState extends State<TaskWorkspacePage> {
           ),
           const SizedBox(height: 12),
           Expanded(
-            child: tasks.isEmpty
-                ? _EmptyTasks(searching: _query.trim().isNotEmpty)
-                : reorderable
-                ? ReorderableListView.builder(
-                    buildDefaultDragHandles: false,
-                    padding: EdgeInsets.zero,
-                    itemCount: tasks.length,
-                    onReorderItem: (oldIndex, newIndex) =>
-                        _reorderVisibleTasks(tasks, oldIndex, newIndex),
-                    itemBuilder: (context, index) =>
-                        _buildTaskCard(tasks[index], index, reorderable: true),
-                  )
-                : ListView.builder(
-                    padding: EdgeInsets.zero,
-                    itemCount: tasks.length,
-                    itemBuilder: (context, index) =>
-                        _buildTaskCard(tasks[index], index),
-                  ),
+            child: KeyedSubtree(
+              key: _taskListAreaKey,
+              child: tasks.isEmpty
+                  ? _EmptyTasks(searching: _query.trim().isNotEmpty)
+                  : ListView.builder(
+                      controller: _taskScrollController,
+                      padding: EdgeInsets.zero,
+                      itemCount: tasks.length + (reorderable ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        if (index >= tasks.length) {
+                          return _buildTrailingDropTarget(tasks);
+                        }
+                        return _buildTaskCard(
+                          tasks[index],
+                          index,
+                          reorderable: reorderable,
+                        );
+                      },
+                    ),
+            ),
           ),
         ],
       ),
@@ -368,45 +425,70 @@ class _TaskWorkspacePageState extends State<TaskWorkspacePage> {
     int index, {
     bool reorderable = false,
   }) {
+    if (!reorderable) {
+      return KeyedSubtree(
+        key: _taskCardKey(task),
+        child: _buildTaskCardSurface(task, index),
+      );
+    }
+    return DragTarget<int>(
+      key: ValueKey('task-${task.id}'),
+      onWillAcceptWithDetails: (details) => details.data != index,
+      onAcceptWithDetails: (details) =>
+          _moveVisibleTask(_filtered, details.data, index),
+      builder: (context, candidateData, rejectedData) => KeyedSubtree(
+        key: _taskCardKey(task),
+        child: _buildTaskCardSurface(
+          task,
+          index,
+          reorderable: true,
+          dropHighlighted: candidateData.isNotEmpty,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTaskCardSurface(
+    TaskSummary task,
+    int index, {
+    bool reorderable = false,
+    bool dropHighlighted = false,
+  }) {
     final running = task.lastRunStatus == 'running';
     final paused = task.lastRunStatus == 'paused';
     final highlight = running || paused;
-    return Container(
-      key: ValueKey('task-${task.id}'),
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: highlight
-            ? (running ? const Color(0x1A4C8DFF) : const Color(0x1AE3B341))
-            : const Color(0xFF141A22),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: running
-              ? const Color(0xFF4C8DFF)
-              : paused
-              ? const Color(0xFFE3B341)
-              : Colors.white12,
-        ),
-      ),
-      child: Row(
-        children: [
-          if (reorderable) ...[
-            Tooltip(
-              message: '拖拽排序',
-              child: ReorderableDragStartListener(
-                index: index,
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 2),
-                  child: Icon(
-                    Icons.drag_indicator,
-                    size: 20,
-                    color: Colors.white38,
-                  ),
-                ),
-              ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        return Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: dropHighlighted
+                ? const Color(0x334C8DFF)
+                : highlight
+                ? (running
+                      ? const Color(0x1A4C8DFF)
+                      : const Color(0x1AE3B341))
+                : const Color(0xFF141A22),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              width: dropHighlighted ? 1.5 : 1,
+              color: dropHighlighted
+                  ? const Color(0xFF4C8DFF)
+                  : running
+                  ? const Color(0xFF4C8DFF)
+                  : paused
+                  ? const Color(0xFFE3B341)
+                  : Colors.white12,
             ),
-            const SizedBox(width: 4),
-          ],
+          ),
+          child: Row(
+            children: [
+              if (reorderable) ...[
+                _buildDragHandle(task, index, width),
+                const SizedBox(width: 4),
+              ],
           Container(
             width: 28,
             height: 28,
@@ -567,8 +649,103 @@ class _TaskWorkspacePageState extends State<TaskWorkspacePage> {
             color: Colors.grey,
             onPressed: widget.busy ? null : () => widget.onDelete(task),
           ),
-        ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDragHandle(TaskSummary task, int index, double width) {
+    final handle = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: Icon(
+        Icons.drag_indicator,
+        size: 20,
+        color: widget.busy ? Colors.white24 : Colors.white38,
       ),
+    );
+    return Tooltip(
+      message: '拖拽排序',
+      child: MouseRegion(
+        cursor: widget.busy
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.grab,
+        child: Draggable<int>(
+          data: index,
+          maxSimultaneousDrags: widget.busy ? 0 : 1,
+          feedback: _buildTaskDragFeedback(task, index, width),
+          dragAnchorStrategy: (draggable, context, position) {
+            final renderObject = _taskCardKeys[task.id]?.currentContext
+                ?.findRenderObject();
+            if (renderObject is! RenderBox) {
+              return childDragAnchorStrategy(draggable, context, position);
+            }
+            final local = renderObject.globalToLocal(position);
+            return Offset(
+              local.dx.clamp(0.0, renderObject.size.width).toDouble(),
+              local.dy.clamp(0.0, renderObject.size.height).toDouble(),
+            );
+          },
+          onDragUpdate: (details) =>
+              _updateTaskAutoScroll(details.globalPosition),
+          onDragEnd: (_) => _stopTaskAutoScroll(),
+          onDraggableCanceled: (_, __) => _stopTaskAutoScroll(),
+          onDragCompleted: _stopTaskAutoScroll,
+          childWhenDragging: Opacity(opacity: 0.3, child: handle),
+          child: handle,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTaskDragFeedback(
+    TaskSummary task,
+    int index,
+    double width,
+  ) {
+    return Material(
+      color: Colors.transparent,
+      child: SizedBox(
+        width: width,
+        child: Opacity(
+          opacity: 0.88,
+          child: _buildTaskCardSurface(task, index),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTrailingDropTarget(List<TaskSummary> visible) {
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (details) =>
+          details.data >= 0 && details.data != visible.length - 1,
+      onAcceptWithDetails: (details) =>
+          _moveVisibleTask(visible, details.data, visible.length - 1),
+      builder: (context, candidateData, rejectedData) {
+        final hovering = candidateData.isNotEmpty;
+        return Container(
+          height: 32,
+          margin: const EdgeInsets.only(top: 2),
+          alignment: Alignment.center,
+          decoration: hovering
+              ? BoxDecoration(
+                  color: const Color(0x1A4C8DFF),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: const Color(0xFF4C8DFF)),
+                )
+              : null,
+          child: hovering
+              ? const Text(
+                  '放到末尾',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF4C8DFF),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        );
+      },
     );
   }
 
