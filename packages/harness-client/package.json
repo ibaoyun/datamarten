@@ -1,7 +1,7 @@
 {
   "name": "@datamarten/harness-client",
   "description": "Thin Harness client plugin: DataMarten sidebar entry and main panel iframe.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

@@ -13,7 +13,7 @@ export * from './editing/index.ts'
 export * from './engine/index.ts'
 
 /** Product version shared by the kernel and its adapters. */
-export const DATAMARTEN_VERSION = '1.1.0'
+export const DATAMARTEN_VERSION = '1.2.0'
 
 /** Minimal kernel description exposed by the standalone API. */
 export interface KernelInfo {

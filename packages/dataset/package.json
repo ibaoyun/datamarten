@@ -1,7 +1,7 @@
 {
   "name": "@datamarten/dataset",
   "description": "DataMarten dataset storage: tables, records, and SQLite adapter.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

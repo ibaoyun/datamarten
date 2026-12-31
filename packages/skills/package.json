@@ -1,7 +1,7 @@
 {
   "name": "@datamarten/skills",
   "description": "DataMarten AI workflow-authoring skill and planner prompts, loadable into Harness or other agent runtimes.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

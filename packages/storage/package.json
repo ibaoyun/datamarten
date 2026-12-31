@@ -1,7 +1,7 @@
 {
   "name": "@datamarten/storage",
   "description": "Node filesystem store for DataMarten documents: atomic writes and safe reads.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

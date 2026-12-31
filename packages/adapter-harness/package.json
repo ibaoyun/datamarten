@@ -1,7 +1,7 @@
 {
   "name": "@datamarten/adapter-harness",
   "description": "Harness AgentRuntime adapter and Host plugin (the only datamarten package allowed to depend on @deepseek-ai/*).",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
