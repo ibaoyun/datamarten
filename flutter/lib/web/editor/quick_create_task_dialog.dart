@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'api_client.dart';
 import 'models.dart';
@@ -23,12 +24,23 @@ class QuickCreateTaskDialog extends StatefulWidget {
 class _QuickCreateTaskDialogState extends State<QuickCreateTaskDialog> {
   final TextEditingController _urlController = TextEditingController();
   bool _saving = false;
+  bool _copied = false;
   String? _error;
 
   @override
   void dispose() {
     _urlController.dispose();
     super.dispose();
+  }
+
+  Future<void> _copyError() async {
+    final error = _error;
+    if (error == null) return;
+    await Clipboard.setData(ClipboardData(text: error));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (mounted) setState(() => _copied = false);
   }
 
   Future<void> _submit() async {
@@ -68,7 +80,9 @@ class _QuickCreateTaskDialogState extends State<QuickCreateTaskDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return AlertDialog(
+      scrollable: true,
       title: const Row(
         children: [
           Icon(Icons.auto_awesome, size: 20),
@@ -94,13 +108,80 @@ class _QuickCreateTaskDialogState extends State<QuickCreateTaskDialog> {
               keyboardType: TextInputType.url,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _submit(),
-              decoration: InputDecoration(
+              decoration: const InputDecoration(
                 labelText: '目标页面地址',
                 hintText: 'https://example.com/',
                 helperText: 'AI 将打开目标页面，读取 title 信息并自动创建任务',
-                errorText: _error,
               ),
             ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.fromLTRB(10, 6, 6, 10),
+                decoration: BoxDecoration(
+                  color: colors.errorContainer,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: colors.error.withValues(alpha: 0.6),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.error_outline,
+                          size: 16,
+                          color: colors.onErrorContainer,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '错误信息',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: colors.onErrorContainer,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: _copied ? '已复制' : '复制错误信息',
+                          onPressed: _copyError,
+                          icon: Icon(
+                            _copied ? Icons.check : Icons.copy,
+                            size: 16,
+                            color: colors.onErrorContainer,
+                          ),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 28,
+                            minHeight: 28,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 160),
+                      child: SingleChildScrollView(
+                        child: SelectableText(
+                          _error!,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.4,
+                            color: colors.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (_saving) ...[
               const SizedBox(height: 16),
               const LinearProgressIndicator(),
