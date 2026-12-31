@@ -171,6 +171,137 @@ describe('playwright action executor', () => {
     await manager.closeAll()
   })
 
+  it('reuses the shared page when useIndependentTab is disabled', async () => {
+    const calls: string[] = []
+    const pages = [0, 1].map((index) => ({
+      isClosed: () => false,
+      url: () => `https://page-${index + 1}.example/`,
+      title: async () => `Page ${index + 1}`,
+      goto: async (url: string) => {
+        calls.push(`goto:${index + 1}:${url}`)
+        return null
+      },
+      locator: () => ({ count: async () => 0 }),
+    }))
+    let nextPage = 0
+    const browserContext = {
+      newPage: async () => pages[nextPage++]!,
+      pages: () => pages.slice(0, nextPage),
+      close: async () => undefined,
+    }
+    const manager = new BrowserSessionManager({
+      provider: {
+        resolve: async () => ({
+          browser: {
+            isConnected: () => true,
+            version: () => '1.0.0',
+            close: async () => undefined,
+            newContext: async () => browserContext,
+          } as unknown as Browser,
+          kind: 'chrome',
+        }),
+      },
+    })
+    const open = new PlaywrightActionExecutor('open', { manager })
+    await open.execute(
+      context({ url: 'https://parent.example/list' }, 'p', 'parent-wf'),
+    )
+    await open.execute(
+      context(
+        { url: 'https://child.example/detail', useIndependentTab: false },
+        'c',
+        'child-wf',
+      ),
+    )
+    expect(calls).toEqual([
+      'goto:1:https://parent.example/list',
+      'goto:1:https://child.example/detail',
+    ])
+    expect(manager.get('task-1')?.context.pages()).toHaveLength(1)
+    await manager.closeAll()
+  })
+
+  it('closes only the current workflow tab without closing the browser', async () => {
+    const calls: string[] = []
+    const pages = [0, 1].map((index) => {
+      let closed = false
+      return {
+        isClosed: () => closed,
+        url: () => `https://page-${index + 1}.example/`,
+        title: async () => `Page ${index + 1}`,
+        goto: async (url: string) => {
+          calls.push(`goto:${index + 1}:${url}`)
+          return null
+        },
+        locator: (selector: string) => ({
+          count: async () =>
+            index === 0 && selector === '#pagination' ? 1 : 0,
+          innerHTML: async () => `<div>page-${index + 1}</div>`,
+        }),
+        close: async () => {
+          closed = true
+        },
+      }
+    })
+    let nextPage = 0
+    const browserContext = {
+      newPage: async () => pages[nextPage++]!,
+      pages: () => pages.slice(0, nextPage).filter((page) => !page.isClosed()),
+      close: async () => undefined,
+    }
+    const manager = new BrowserSessionManager({
+      provider: {
+        resolve: async () => ({
+          browser: {
+            isConnected: () => true,
+            version: () => '1.0.0',
+            close: async () => undefined,
+            newContext: async () => browserContext,
+          } as unknown as Browser,
+          kind: 'chrome',
+        }),
+      },
+    })
+    const open = new PlaywrightActionExecutor('open', { manager })
+    const getHtml = new PlaywrightActionExecutor('get_element_html', {
+      manager,
+    })
+    const closeTab = new PlaywrightActionExecutor('close_tab', { manager })
+    await open.execute(
+      context({ url: 'https://parent.example/list' }, 'p', 'parent-wf'),
+    )
+    await open.execute(
+      context({ url: 'https://child.example/detail' }, 'c', 'child-wf'),
+    )
+    const closed = (await closeTab.execute(
+      context({}, 'c', 'child-wf'),
+    )) as {
+      ok: boolean
+      action: string
+      closed: boolean
+      pageCount: number
+      pages: string[]
+    }
+    expect(closed).toMatchObject({
+      ok: true,
+      action: 'close_tab',
+      closed: true,
+      pageCount: 1,
+      pages: ['https://page-1.example/'],
+    })
+    const parentHtml = (await getHtml.execute(
+      context({ selector: '#pagination', includeIframes: false }, 'p', 'parent-wf'),
+    )) as { html: string }
+    expect(parentHtml.html).toBe('<div>page-1</div>')
+    // A second close in the same workflow does not fall back to the parent tab.
+    const again = (await closeTab.execute(
+      context({}, 'c', 'child-wf'),
+    )) as { closed: boolean; pageCount: number }
+    expect(again).toMatchObject({ closed: false, pageCount: 1 })
+    expect(manager.get('task-1')?.context.pages()).toHaveLength(1)
+    await manager.closeAll()
+  })
+
   it('throws when an action fails so the node enters failed state', async () => {
     const manager = fakeManager([])
     const fill = new PlaywrightActionExecutor('fill', { manager })

@@ -44,6 +44,12 @@ function playwrightOutputForAction(action: string): PlaywrightOutputField[] {
         pwField('action', 'string', '动作'),
         pwField('closed', 'boolean', '是否已关闭'),
       ]
+    case 'close_tab':
+      return withExtra(
+        pwField('closed', 'boolean', '是否已关闭', '实际关闭了标签页时为 true。'),
+        pwField('pages', 'array', '标签页列表', '关闭后剩余标签页的 URL 列表。'),
+        pwField('pageCount', 'integer', '标签页数量', '关闭后剩余标签页总数。'),
+      )
     case 'config_print':
       return withExtra(
         pwField('browser', 'string', '浏览器类型'),
@@ -381,6 +387,14 @@ export function browserNodes(): NodeType[] {
   return [
     playwrightNode('open', 'Playwright 打开页面', '启动浏览器并打开 URL。', [
       { name: 'url', valueType: 'string', required: true, description: '要打开的页面地址。' },
+      {
+        name: 'useIndependentTab',
+        valueType: 'boolean',
+        defaultValue: true,
+        title: '使用独立标签页',
+        description:
+          '开启时（默认）当前工作流在共享浏览器上下文中使用独立标签页，父子流程页面互不覆盖；关闭时复用任务共享页面，恢复多个流程共用同一页面的行为。',
+      },
       { name: 'waitUntil', valueType: 'string', defaultValue: 'domcontentloaded', description: '导航完成的等待条件。' },
       { name: 'headless', valueType: 'boolean', defaultValue: true, description: '关闭后显示浏览器窗口。' },
       {
@@ -517,6 +531,18 @@ export function browserNodes(): NodeType[] {
       { name: 'timeoutMs', valueType: 'integer', defaultValue: 60000 },
     ], '需要刷新页面时。'),
     playwrightNode('close', 'Playwright 关闭浏览器', '关闭当前运行的浏览器会话。', [], '流程结束时释放浏览器。'),
+    playwrightNode(
+      'close_tab',
+      'Playwright 关闭标签页',
+      '只关闭当前工作流正在使用的标签页，不关闭整个浏览器会话，也不影响其他工作流的标签页。',
+      [],
+      '需要关闭当前工作流的独立标签页时。',
+      undefined,
+      {
+        whenNotToUse: '需要关闭整个浏览器会话时使用 browser.playwright.close。',
+        examples: [{ title: '关闭当前标签页', input: {} }],
+      },
+    ),
     playwrightNode('config_print', 'Playwright 配置输出', '输出当前浏览器和 UA。', [], '需要确认浏览器版本或 UA 时。'),
     playwrightNode('click', 'Playwright 点击', '点击选择器匹配的元素。', [
       selector,

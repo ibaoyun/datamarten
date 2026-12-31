@@ -5122,6 +5122,7 @@ export class WorkflowService {
       if (migrateScriptRunOutputFields(workflow)) changed = true
       if (migrateApiMethodResponseOutput(workflow)) changed = true
       for (const node of Object.values(workflow.nodes)) {
+        if (ensurePlaywrightIndependentTabField(node)) changed = true
         if (migratePlaywrightSelectorFields(node)) {
           changed = true
         }
@@ -5553,6 +5554,8 @@ function playwrightOutputNamesForAction(action: string): string[] {
       return [...base, 'waitUntil']
     case 'close':
       return ['ok', 'action', 'closed']
+    case 'close_tab':
+      return [...base, 'closed', 'pages', 'pageCount']
     case 'config_print':
       return [...base, 'browser', 'version', 'userAgent']
     case 'fill':
@@ -5631,7 +5634,10 @@ function playwrightOutputType(
   action: string,
   name: string,
 ): ParamNode['valueType'] {
-  if ((action === 'session' || action === 'tabs') && name === 'pages') {
+  if (
+    (action === 'session' || action === 'tabs' || action === 'close_tab') &&
+    name === 'pages'
+  ) {
     return 'array'
   }
   if (action === 'storage' && name === 'pages') return 'integer'
@@ -5945,6 +5951,28 @@ function migratePlaywrightSelectorFields(node: NodeInstance): boolean {
     if (migrateSelectorListField(node.input.children, 'target')) changed = true
   }
   return changed
+}
+
+function ensurePlaywrightIndependentTabField(node: NodeInstance): boolean {
+  if (node.typeKey !== 'browser.playwright.open') return false
+  if (node.input.children.some((child) => child.name === 'useIndependentTab')) {
+    return false
+  }
+  const urlIndex = node.input.children.findIndex(
+    (child) => child.name === 'url',
+  )
+  node.input.children.splice(urlIndex >= 0 ? urlIndex + 1 : 0, 0, {
+    id: randomUUID(),
+    name: 'useIndependentTab',
+    valueType: 'boolean',
+    value: true,
+    defaultValue: true,
+    title: '使用独立标签页',
+    description:
+      '开启时（默认）当前工作流在共享浏览器上下文中使用独立标签页，父子流程页面互不覆盖；关闭时复用任务共享页面，恢复多个流程共用同一页面的行为。',
+    children: [],
+  })
+  return true
 }
 
 function migrateTaskNodeInstances(task: Task): void {

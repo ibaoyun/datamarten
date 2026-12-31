@@ -133,7 +133,7 @@ describe('capability snapshots and presenters', () => {
 
   it('audits every built-in capability without issues', () => {
     const report = new CapabilityAuditor().audit(builtinCatalog().snapshot())
-    expect(report.capabilityCount).toBe(111)
+    expect(report.capabilityCount).toBe(112)
     expect(report.issues).toEqual([])
   })
 

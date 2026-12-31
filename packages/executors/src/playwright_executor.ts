@@ -62,6 +62,7 @@ export type PlaywrightAction =
   | 'get_element_html'
   | 'get_attribute'
   | 'get_page_info'
+  | 'close_tab'
   | 'testing'
   | 'eval'
   | 'request'
@@ -111,9 +112,21 @@ export class PlaywrightActionExecutor implements NodeExecutor {
       cdpEndpoint !== undefined
         ? await this.options.manager.attachOverCDP(key, cdpEndpoint)
         : await this.options.manager.acquire(key, sessionOptions)
-    const page = await resolveWorkflowPage(session, context)
-    session.page = page
     try {
+      if (this.action === 'close_tab') {
+        const extra = await closeWorkflowTab(session, context)
+        return { ok: true, action: this.action, ...extra }
+      }
+      const useIndependentTab =
+        this.action === 'open'
+          ? input.useIndependentTab !== false
+          : undefined
+      const page = await resolveWorkflowPage(
+        session,
+        context,
+        useIndependentTab,
+      )
+      session.page = page
       const extra = await this.run(this.action, session, input, context)
       return {
         ok: true,
@@ -181,6 +194,8 @@ export class PlaywrightActionExecutor implements NodeExecutor {
         return { url: page.url(), waitUntil }
       }
       case 'close':
+        return {}
+      case 'close_tab':
         return {}
       case 'config_print':
         return {
@@ -352,12 +367,16 @@ export class PlaywrightActionExecutor implements NodeExecutor {
         const pageUrls = () => session.context.pages().map((item) => item.url())
         if (operation === 'new_page') {
           const next = await this.options.manager.newPage(session.key)
+          session.page = next
+          session.workflowPages?.set(workflowPageScope(context), next)
           const pages = pageUrls()
           return { url: next.url(), pages, pageCount: pages.length }
         }
         if (operation === 'activate') {
           const index = requirePositiveInt(input.pageIndex ?? 1, 'pageIndex') - 1
           const next = this.options.manager.activatePage(session.key, index)
+          session.page = next
+          session.workflowPages?.set(workflowPageScope(context), next)
           const pages = pageUrls()
           return { url: next.url(), pages, pageCount: pages.length }
         }
@@ -741,8 +760,17 @@ export class PlaywrightActionExecutor implements NodeExecutor {
         if (operation === 'close') {
           const target = session.context.pages()[index]
           await target?.close()
-          if (target !== undefined && session.workflowPages?.get(scope) === target) {
-            session.workflowPages.delete(scope)
+          if (target !== undefined) {
+            if (session.workflowPages?.get(scope) === target) {
+              session.workflowPages.delete(scope)
+            }
+            if (session.sharedPage === target) delete session.sharedPage
+            if (session.page === target) {
+              const remaining = session.context
+                .pages()
+                .filter((item) => !pageIsClosed(item))
+              session.page = remaining[0] ?? target
+            }
           }
           const pages = pageUrls()
           return { pages, pageCount: pages.length }
@@ -1783,20 +1811,86 @@ function pageIsClosed(page: Page | undefined): boolean {
 async function resolveWorkflowPage(
   session: BrowserSession,
   context: NodeExecutorContext,
+  useIndependentTab?: boolean,
 ): Promise<Page> {
   const scope = workflowPageScope(context)
   if (session.workflowPages === undefined) {
     session.workflowPages = new Map<string, Page>()
   }
   const pages = session.workflowPages
+  if (useIndependentTab === false) {
+    let shared = session.sharedPage
+    if (shared === undefined || pageIsClosed(shared)) {
+      const live = session.context
+        .pages()
+        .find((item) => !pageIsClosed(item))
+      shared =
+        live ??
+        (pages.size === 0 && !pageIsClosed(session.page)
+          ? session.page
+          : await session.context.newPage())
+      session.sharedPage = shared
+    }
+    pages.set(scope, shared)
+    return shared
+  }
   const mapped = pages.get(scope)
   if (mapped !== undefined && !pageIsClosed(mapped)) {
     return mapped
   }
-  const reuseBase = pages.size === 0 && !pageIsClosed(session.page)
-  const page = reuseBase ? session.page : await session.context.newPage()
+  let base = session.sharedPage
+  if (base === undefined || pageIsClosed(base)) {
+    base = !pageIsClosed(session.page) ? session.page : undefined
+  }
+  const basePage = base
+  if (basePage !== undefined) session.sharedPage = basePage
+  const page =
+    pages.size === 0 && basePage !== undefined
+      ? basePage
+      : await session.context.newPage()
+  if (session.sharedPage === undefined) session.sharedPage = page
   pages.set(scope, page)
   return page
+}
+
+async function closeWorkflowTab(
+  session: BrowserSession,
+  context: NodeExecutorContext,
+): Promise<Record<string, unknown>> {
+  const scope = workflowPageScope(context)
+  const mapped = session.workflowPages?.get(scope)
+  const target =
+    mapped !== undefined && !pageIsClosed(mapped) ? mapped : undefined
+  if (target === undefined) {
+    const pages = session.context
+      .pages()
+      .filter((item) => !pageIsClosed(item))
+      .map((item) => item.url())
+    return { closed: false, pages, pageCount: pages.length }
+  }
+  const url = target.url()
+  const title = await target.title().catch(() => '')
+  if (session.workflowPages?.get(scope) === target) {
+    session.workflowPages.delete(scope)
+  }
+  await target.close()
+  if (session.sharedPage === target) delete session.sharedPage
+  const remaining = session.context
+    .pages()
+    .filter((item) => !pageIsClosed(item))
+  if (session.page === target) {
+    session.page =
+      session.sharedPage !== undefined && !pageIsClosed(session.sharedPage)
+        ? session.sharedPage
+        : remaining[0] ?? target
+  }
+  return {
+    closed: true,
+    url,
+    title,
+    pages: remaining.map((item) => item.url()),
+    pageCount: remaining.length,
+  }
 }
 
 function requireString(value: unknown, name: string): string {

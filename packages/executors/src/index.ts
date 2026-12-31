@@ -284,6 +284,7 @@ export function createBuiltinExecutorRegistry(
       'tracing',
       'dialog',
       'tabs',
+      'close_tab',
       'keyboard',
       'mouse',
       'get_element_html',

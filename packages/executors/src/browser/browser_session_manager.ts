@@ -32,6 +32,8 @@ export interface BrowserSession {
   persistent?: boolean
   /** Per-workflow page tabs inside the shared task browser context. */
   workflowPages?: Map<string, Page>
+  /** Base page shared when an open node disables independent tabs. */
+  sharedPage?: Page
 }
 
 export interface BrowserSessionOptions {
@@ -109,6 +111,19 @@ export class BrowserSessionManager {
         typeof session.page.isClosed === 'function' &&
         session.page.isClosed()
       ) {
+        if (typeof session.context.pages === 'function') {
+          const pages = session.context.pages()
+          const live = pages.find(
+            (page) => !(typeof page.isClosed === 'function' && page.isClosed()),
+          )
+          if (live !== undefined) {
+            session.page = live
+            return true
+          }
+          // The intentional close_tab action can leave an empty context; keep
+          // it alive so the next action can create a fresh tab.
+          return true
+        }
         return false
       }
       return true
@@ -177,6 +192,7 @@ export class BrowserSessionManager {
       browser,
       context,
       page,
+      sharedPage: page,
       kind: 'attached',
       attached: true,
     }
@@ -304,6 +320,7 @@ export class BrowserSessionManager {
         browser,
         context,
         page,
+        sharedPage: page,
         kind,
         headless: effectiveHeadless,
         ...(userDataDir !== undefined ? { userDataDir } : {}),

@@ -35,6 +35,7 @@ export const NODE_SUBCATEGORY_BY_TYPE_KEY: Readonly<Record<string, string>> = {
   'browser.playwright.wait': 'page',
   'browser.playwright.dialog': 'page',
   'browser.playwright.tabs': 'page',
+  'browser.playwright.close_tab': 'page',
   'browser.playwright.snapshot': 'inspect',
   'browser.playwright.get_element_html': 'inspect',
   'browser.playwright.get_attribute': 'inspect',
