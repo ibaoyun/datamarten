@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -264,11 +265,16 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final viewport = MediaQuery.sizeOf(context);
+    final maxWidth = math.min(1680.0, math.max(720.0, viewport.width - 32));
+    final maxHeight = math.min(820.0, math.max(480.0, viewport.height - 32));
+    final aiWidth = math.min(520.0, math.max(300.0, maxWidth * 0.34));
+    final listWidth = math.min(300.0, math.max(190.0, maxWidth * 0.20));
     return Dialog(
       backgroundColor: const Color(0xFF0D1117),
-      insetPadding: const EdgeInsets.all(24),
+      insetPadding: const EdgeInsets.all(16),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1680, maxHeight: 820),
+        constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -282,12 +288,13 @@ class _FeatureLibraryDialogState extends State<FeatureLibraryDialog> {
                     padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
                     child: FeatureLibraryChatPanel(
                       api: widget.api,
+                      width: aiWidth,
                       onFeaturesChanged: () => unawaited(_reloadFromAi()),
                       onFeatureSearch: (query) =>
                           unawaited(_searchFromAi(query)),
                     ),
                   ),
-                  SizedBox(width: 300, child: _buildListPanel()),
+                  SizedBox(width: listWidth, child: _buildListPanel()),
                   const VerticalDivider(width: 1, color: Color(0xFF30363D)),
                   Expanded(child: _buildEditorPanel()),
                 ],

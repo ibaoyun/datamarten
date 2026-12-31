@@ -31,11 +31,13 @@ class FeatureLibraryChatPanel extends StatefulWidget {
     required this.api,
     required this.onFeaturesChanged,
     this.onFeatureSearch,
+    this.width = 520,
   });
 
   final DataMartenApi api;
   final VoidCallback onFeaturesChanged;
   final ValueChanged<String?>? onFeatureSearch;
+  final double width;
 
   @override
   State<FeatureLibraryChatPanel> createState() =>
@@ -460,7 +462,7 @@ class _FeatureLibraryChatPanelState extends State<FeatureLibraryChatPanel> {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 520,
+      width: widget.width,
       child: Material(
         color: const Color(0xF2141A22),
         elevation: 10,

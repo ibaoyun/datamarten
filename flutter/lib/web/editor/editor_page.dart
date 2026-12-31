@@ -53,6 +53,7 @@ import 'task_tables_dialog.dart';
 import 'task_variable_name_field.dart';
 import 'task_variables_dialog.dart';
 import 'task_workspace_page.dart';
+import 'ui_scale.dart';
 
 String _fieldLabel(String name) {
   return const {
@@ -178,6 +179,13 @@ class DataMartenEditorApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true),
+      builder: (context, child) => ValueListenableBuilder<double?>(
+        valueListenable: UiScaleController.instance,
+        builder: (context, scaleOverride, _) => UiScaleHost(
+          scaleOverride: scaleOverride,
+          child: child ?? const SizedBox.shrink(),
+        ),
+      ),
       home: EditorPage(
         initialApi: params['api'],
         initialToken: params['token'],
@@ -332,8 +340,6 @@ class _EditorPageState extends State<EditorPage> {
   bool _showPropertyPanel = false;
   bool _showResourcesPanel = false;
   bool _showDataPanel = false;
-  static const double _leftPanelWidth = 360;
-  static const double _dataPanelWidth = 520;
   bool _showWorkflowPanel = false;
   bool _showAuthoringChat = false;
   final Map<String, String> _authoringSessions = <String, String>{};
@@ -1905,6 +1911,31 @@ class _EditorPageState extends State<EditorPage> {
     });
   }
 
+  double get _layoutViewportWidth => MediaQuery.sizeOf(context).width;
+
+  bool get _compactLayout {
+    final originalWidth =
+        UiScaleScope.readOf(context)?.originalSize.width ??
+        _layoutViewportWidth;
+    return originalWidth < 1500;
+  }
+
+  double get _leftPanelWidth => _compactLayout
+      ? (_layoutViewportWidth < 1500 ? 260 : 300)
+      : (_layoutViewportWidth * 0.20).clamp(260.0, 360.0);
+
+  double get _dataPanelWidth => _compactLayout
+      ? (_layoutViewportWidth < 1500 ? 380 : 430)
+      : (_layoutViewportWidth * 0.30).clamp(300.0, 520.0);
+
+  double get _authoringChatWidth => _compactLayout
+      ? (_layoutViewportWidth < 1500 ? 380 : 430)
+      : (_layoutViewportWidth * 0.30).clamp(300.0, 520.0);
+
+  double get _propertyPanelWidth => _compactLayout
+      ? (_layoutViewportWidth < 1500 ? 360 : 420)
+      : (_layoutViewportWidth * 0.27).clamp(260.0, 540.0);
+
   double? get _secondaryLeftPanelWidth {
     if (_showNodePanel || _showWorkflowPanel || _showResourcesPanel) {
       return _leftPanelWidth;
@@ -1914,18 +1945,19 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   double get _secondaryLeftPanelLeft =>
-      _showAuthoringChat ? 8 + _dataPanelWidth + 8 : 8;
+      _showAuthoringChat ? 8 + _authoringChatWidth + 8 : 8;
 
   double get _canvasLeftInset {
     final secondaryWidth = _secondaryLeftPanelWidth;
     if (secondaryWidth != null) {
       return _secondaryLeftPanelLeft + secondaryWidth + 8;
     }
-    if (_showAuthoringChat) return 8 + _dataPanelWidth + 8;
+    if (_showAuthoringChat) return 8 + _authoringChatWidth + 8;
     return 0;
   }
 
-  double get _canvasRightInset => _showPropertyPanel ? 540 + 16 : 0;
+  double get _canvasRightInset =>
+      _showPropertyPanel ? _propertyPanelWidth + 16 : 0;
 
   Size _commentSizeFor(NodeReadModel node) {
     final override = _commentSizeOverrides[node.id];
@@ -5082,7 +5114,7 @@ class _EditorPageState extends State<EditorPage> {
                   top: 60,
                   left: 8,
                   bottom: 8,
-                  width: _dataPanelWidth,
+                  width: _authoringChatWidth,
                   child: _floatingPanel(
                     child: AuthoringChatPanel(
                       key: ValueKey('${_task!.id}/${_workflow!.workflowId}'),
@@ -5201,7 +5233,7 @@ class _EditorPageState extends State<EditorPage> {
                   top: 60,
                   right: 8,
                   bottom: 8,
-                  width: 540,
+                  width: _propertyPanelWidth,
                   child: _floatingPanel(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -6916,6 +6948,7 @@ class _EditorPageState extends State<EditorPage> {
                               size: 18,
                             ),
                           ),
+                          const UiScaleButton(iconSize: 18),
                         ],
                       ),
                     ),
@@ -6969,6 +7002,8 @@ class _EditorPageState extends State<EditorPage> {
                               _showComponentManager();
                             case 'features':
                               _showFeatureLibrary();
+                            case 'scale':
+                              showUiScaleDialog(context);
                           }
                         },
                         itemBuilder: (context) => <PopupMenuEntry<String>>[
@@ -7035,6 +7070,10 @@ class _EditorPageState extends State<EditorPage> {
                           const PopupMenuItem(
                             value: 'features',
                             child: Text('特征库'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'scale',
+                            child: Text('界面缩放'),
                           ),
                         ],
                       ),

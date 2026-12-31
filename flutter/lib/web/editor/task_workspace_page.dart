@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'models.dart';
+import 'ui_scale.dart';
 
 /// DataMarten's primary view: task operations, not workflow orchestration.
 class TaskWorkspacePage extends StatefulWidget {
@@ -206,6 +207,7 @@ class _TaskWorkspacePageState extends State<TaskWorkspacePage> {
                 onPressed: widget.busy ? null : widget.onRefresh,
                 icon: const Icon(Icons.refresh, size: 20),
               ),
+              const UiScaleButton(iconSize: 20),
               IconButton(
                 tooltip: '打开数据目录',
                 onPressed: widget.busy ? null : widget.onOpenDataDirectory,
