@@ -462,7 +462,7 @@ export function dataNodes(): NodeType[] {
     {
     typeKey: 'data.var',
     title: '变量读写',
-    description: '读取或写入当前运行的任务输入参数或流程参数。',
+    description: '读取或写入当前运行上下文中的输入变量或运行变量；不用于声明或返回任务输出参数（任务输出参数请使用 flow.output 节点并提前在任务上声明输出参数）。',
     version: 1,
     category: 'data',
     tags: ['data', 'var', 'variable'],

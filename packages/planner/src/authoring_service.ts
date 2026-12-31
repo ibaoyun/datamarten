@@ -1043,6 +1043,11 @@ export class AuthoringService {
     const issues = validateWorkflowCompile(
       domainWorkflow as Workflow,
       this.options.nodeTypes,
+      {
+        taskOutputParamNames: (exported.task.outputParams ?? []).map(
+          (param) => param.name,
+        ),
+      },
     )
     return {
       ok: issues.length === 0,

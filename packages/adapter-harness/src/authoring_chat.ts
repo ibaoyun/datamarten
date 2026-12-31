@@ -43,6 +43,7 @@ import {
   TASK_MEMORY_STATUSES,
   type NodeReadModel,
   type ParamFieldSpec,
+  type ParamNode,
   type ParamReadModel,
   type ParamValueType,
   type TaskMemoryKind,
@@ -839,6 +840,129 @@ function compactParamOutline(
   }))
 }
 
+const TASK_OUTPUT_VALUE_TYPES = new Set<ParamValueType>([
+  'string',
+  'integer',
+  'number',
+  'boolean',
+  'datetime',
+  'object',
+  'array',
+])
+
+function summarizeTaskOutputParams(
+  params: readonly ParamNode[],
+  depth = 0,
+): unknown[] {
+  if (depth > 3) return []
+  return params.map((param) => ({
+    name: param.name,
+    valueType: param.valueType,
+    ...(param.title !== undefined && param.title.trim().length > 0
+      ? { title: param.title }
+      : {}),
+    ...(param.description !== undefined &&
+    param.description.trim().length > 0
+      ? { description: truncateText(param.description, 300) }
+      : {}),
+    ...(param.required === true ? { required: true } : {}),
+    ...(param.defaultValue !== undefined
+      ? { defaultValue: param.defaultValue }
+      : {}),
+    ...(param.children.length > 0
+      ? { children: summarizeTaskOutputParams(param.children, depth + 1) }
+      : {}),
+  }))
+}
+
+function buildTaskOutputParamNodes(
+  raw: unknown,
+  existing: readonly ParamNode[],
+): ParamNode[] {
+  if (!Array.isArray(raw)) {
+    throw new Error('outputParams must be an array')
+  }
+  const usedIds = new Set<string>()
+  const build = (
+    value: unknown,
+    old: ParamNode | undefined,
+  ): ParamNode => {
+    if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('each task output parameter must be an object')
+    }
+    const item = value as Record<string, unknown>
+    const name = typeof item.name === 'string' ? item.name.trim() : ''
+    if (name.length === 0) {
+      throw new Error('task output parameter name must not be empty')
+    }
+    const rawType =
+      typeof item.valueType === 'string'
+        ? item.valueType
+        : typeof item.type === 'string'
+          ? item.type
+          : old?.valueType
+    const valueType: ParamValueType =
+      rawType !== undefined &&
+      TASK_OUTPUT_VALUE_TYPES.has(rawType as ParamValueType)
+        ? (rawType as ParamValueType)
+        : old?.valueType ?? 'string'
+    const oldChildren = new Map(
+      (old?.children ?? []).map((child) => [child.name, child]),
+    )
+    const children = Array.isArray(item.children)
+      ? item.children.map((child) => {
+          const childRecord =
+            child != null && typeof child === 'object' && !Array.isArray(child)
+              ? (child as Record<string, unknown>)
+              : undefined
+          const childName =
+            typeof childRecord?.name === 'string'
+              ? childRecord.name.trim()
+              : ''
+          return build(child, oldChildren.get(childName))
+        })
+      : (old?.children ?? []).map((child) => structuredClone(child))
+    let id = old?.id ?? `task-output-${randomUUID()}`
+    if (usedIds.has(id)) id = `task-output-${randomUUID()}`
+    usedIds.add(id)
+    return {
+      id,
+      name,
+      valueType,
+      ...(typeof item.title === 'string'
+        ? { title: item.title }
+        : old?.title !== undefined
+          ? { title: old.title }
+          : {}),
+      ...(typeof item.description === 'string'
+        ? { description: item.description }
+        : old?.description !== undefined
+          ? { description: old.description }
+          : {}),
+      ...(typeof item.required === 'boolean'
+        ? { required: item.required }
+        : old?.required !== undefined
+          ? { required: old.required }
+          : {}),
+      ...(item.defaultValue !== undefined
+        ? { defaultValue: item.defaultValue }
+        : old?.defaultValue !== undefined
+          ? { defaultValue: old.defaultValue }
+          : {}),
+      children,
+    }
+  }
+  const oldByName = new Map(existing.map((param) => [param.name, param]))
+  return raw.map((value) => {
+    const item =
+      value != null && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : undefined
+    const name = typeof item?.name === 'string' ? item.name.trim() : ''
+    return build(value, oldByName.get(name))
+  })
+}
+
 function compactParamTree(param: ParamReadModel): unknown {
   return {
     name: param.name,
@@ -1412,14 +1536,15 @@ const AUTHORING_SYSTEM_INSTRUCTIONS =
       '禁止把 { name, type, children, ref } 这类参数树结构粘贴进 input.args。\n' +
       '键值对象参数（如 data.object_make 的 values、script.run 的 args）必须使用普通对象映射，例如 {"公告ID":"$节点ID/row/公告ID","标题":"固定文本"}；' +
       '禁止传入 { children: [...] }、{ name, type, valueType, title, description, editor, children } 等参数元数据包装；如确需传属性声明数组，只能使用 [{ name, ref? | value? }]。\n' +
-      '流程级输入参数和输出参数不是节点：可以通过 dm_chat_patch_workflow 的 set_workflow_params 操作，或通过 dm_chat_plan 计划顶层的 workflowParams 声明；' +
-      'inputParams/outputParams 按名称新增或更新，removeInputParams/removeOutputParams 按名称删除。' +
-      '禁止用 data.var、flow.start、flow.output 或 script.run 节点代替声明流程输入参数；' +
-      '只修改流程参数的计划可以有空的 steps 数组。' +
-      '节点内引用流程输入参数使用 $__vars/参数名；不要把流程输入参数和任务输入参数混为一谈，' +
-      'dm_chat_set_variables/dm_chat_delete_variables 只能管理任务输入参数。' +
-      '流程输出参数在 workflowParams.outputParams 中声明，用 flow.return 节点的输入字段按输出参数名赋值并引用上游节点输出；' +
-      'flow.output 只用于任务级输出。\n' +
+      '必须严格区分四类参数，不能混用工具：' +
+      '（1）任务输入参数（task.inputParams）：由 dm_chat_get_variables / dm_chat_set_variables / dm_chat_delete_variables 管理，运行时在节点内用 $__vars/参数名 引用；' +
+      '（2）任务输出参数（task.outputParams）：由 dm_chat_get_task_output_params / dm_chat_set_task_output_params 管理；' +
+      '用户要求“把结果返回/传递给任务调用者/任务执行者”“作为任务输出参数输出”时，必须先在任务上声明任务输出参数（dm_chat_set_task_output_params），再用 flow.output 节点按输出参数名绑定上游节点输出引用并放在主流程末尾；' +
+      '声明任务输出参数后，系统会自动把所有流程中的 flow.output 节点输入字段同步为这些输出参数名，直接用 dm_chat_patch_workflow 更新该 flow.output 节点的 input/<输出参数名> 为上游引用（如 $node-result_count/count）；' +
+      '绝不能把任务输出参数写进 dm_chat_set_variables（那是任务输入参数），也不能用 set_workflow_params / workflowParams 声明流程输出参数来代替，更不能使用 flow.return（flow.return 只用于子流程返回给父流程）；' +
+      '（3）流程输入参数（workflow.inputParams）：通过 dm_chat_patch_workflow 的 set_workflow_params 或 dm_chat_plan 的 workflowParams.inputParams 声明，节点内同样用 $__vars/参数名 引用；' +
+      '（4）流程输出参数（workflow.outputParams）：通过 set_workflow_params 或 workflowParams.outputParams 声明，用 flow.return 节点的输入字段按输出参数名赋值，仅供父流程通过 workflow.run 读取；flow.output 只用于任务级输出。' +
+      '禁止用 data.var、flow.start、flow.output 或 script.run 节点代替声明流程输入参数；只修改流程参数的计划可以有空的 steps 数组。\n' +
       '只调用完成任务所必需的工具：用户没有要求联网检索或分析网站时，不要主动 web_search；' +
       '用户没有提供 URL 时，不要猜测地址或调用 inspect 工具。\n' +
       'WebAPI 使用原则：已配置的 WebAPI 服务/方法是可选资源，不是默认步骤。只有当用户在当前消息中明确要求调用某个已配置的 WebAPI 服务或接口方法时，才加载 webapi 资源工具并查询 dm_chat_list_webapis / dm_chat_get_webapi_method；用户明确点名某个已配置的服务/接口（包括用户新建的 API 接入）时，必须从当前任务可用的 WebAPI 配置中选择匹配的接口方法，并使用 api.method 节点引用其 methodId，不得忽略，也不得改用 PW HTTP 请求或普通 HTTP 请求绕过。' +
@@ -5803,7 +5928,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       defineTool({
         name: 'dm_chat_task_context',
         description:
-          'Read the current task context in one call: task info, data tables, input parameters, and workflows. Use before planning a multi-step instruction.',
+          'Read the current task context in one call: task info, task input/output parameters, data tables, and workflows. Use before planning a multi-step instruction.',
         parameters: {},
         output: {
           schema: { type: 'string' },
@@ -5840,6 +5965,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
                 ? { description: truncateText(param.description, 300) }
                 : {}),
             })),
+            outputParams: summarizeTaskOutputParams(task.outputParams ?? []),
             tables: tables.map((table) => ({
               id: table.id,
               name: table.name,
@@ -6509,7 +6635,8 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       }),
       defineTool({
         name: 'dm_chat_get_variables',
-        description: 'Read current task input parameters.',
+        description:
+          'Read current task input parameters (task.inputParams). For task output parameters use dm_chat_get_task_output_params.',
         parameters: {},
         output: {
           schema: { type: 'string' },
@@ -6521,9 +6648,106 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
         },
       }),
       defineTool({
+        name: 'dm_chat_get_task_output_params',
+        description:
+          'Read task-level output parameters (task.outputParams) that flow.output nodes publish to task callers. This is NOT task input parameters and NOT workflow output parameters.',
+        parameters: {},
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute() {
+          const task = await service.getTask(taskId)
+          return json({
+            ok: true,
+            outputParams: summarizeTaskOutputParams(task.outputParams ?? []),
+          })
+        },
+      }),
+      defineTool({
+        name: 'dm_chat_set_task_output_params',
+        description:
+          'Create, update, or remove TASK-LEVEL output parameters (task.outputParams) returned to task callers through flow.output. NOT task input parameters (use dm_chat_set_variables for those), NOT workflow output parameters (use set_workflow_params/flow.return for parent-workflow returns), and never replace this with data.var. Updating this tool automatically synchronizes every flow.output node input field in all workflows to these output parameter names; then use dm_chat_patch_workflow on the flow.output node to bind each input/<paramName> to an upstream reference/value. mode=merge updates by name; mode=replace overwrites all output params.',
+        parameters: {
+          mode: {
+            type: 'string',
+            description: 'merge (default) or replace.',
+          },
+          outputParams: {
+            type: 'array',
+            description:
+              'Task output parameter definitions: { name, valueType, title?, description?, required?, defaultValue?, children? }. valueType is string | integer | number | boolean | datetime | object | array.',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', required: true },
+                valueType: { type: 'string', required: true },
+                title: { type: 'string' },
+                description: { type: 'string' },
+                required: { type: 'boolean' },
+                defaultValue: { type: 'json' },
+                children: {
+                  type: 'array',
+                  items: { type: 'object', additionalProperties: true },
+                },
+              },
+              additionalProperties: true,
+            },
+          },
+          removeNames: {
+            type: 'array',
+            description: 'Optional output parameter names to remove.',
+            items: { type: 'string' },
+          },
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          const task = await service.getTask(taskId)
+          const replace = args.mode === 'replace'
+          const current: ParamNode[] = replace
+            ? []
+            : structuredClone(task.outputParams ?? [])
+          const incoming = buildTaskOutputParamNodes(
+            args.outputParams ?? [],
+            current,
+          )
+          for (const param of incoming) {
+            const index = current.findIndex((item) => item.name === param.name)
+            if (index >= 0) current[index] = param
+            else current.push(param)
+          }
+          const removeNames = new Set(
+            Array.isArray(args.removeNames)
+              ? (args.removeNames as unknown[])
+                  .filter((name): name is string => typeof name === 'string')
+                  .map((name) => name.trim())
+                  .filter((name) => name.length > 0)
+              : [],
+          )
+          const next = current.filter((param) => !removeNames.has(param.name))
+          const updated = await service.updateTask(taskId, {
+            outputParams: next,
+          })
+          emitEvent({
+            type: 'direct_action',
+            action: 'set_task_output_params',
+            summary: '已更新任务输出参数',
+            data: summarizeTaskOutputParams(updated.outputParams ?? []),
+          })
+          return json({
+            ok: true,
+            outputParams: summarizeTaskOutputParams(updated.outputParams ?? []),
+            hint: '任务输出参数已保存，并自动同步到所有流程的 flow.output 节点输入字段。请立即用 dm_chat_patch_workflow 在 flow.output 节点按输出参数名绑定上游节点输出引用/值，并确保 flow.output 位于主流程末尾；不要使用 data.var 或 flow.return 传递任务输出。',
+          })
+        },
+      }),
+      defineTool({
         name: 'dm_chat_set_variables',
         description:
-          'Create or update task input parameters directly. Parameter names are the unique identifier within a task. mode=merge updates by name; mode=replace overwrites all parameters.',
+          'Create or update task INPUT parameters (task.inputParams) only. Parameter names are the unique identifier within a task. mode=merge updates by name; mode=replace overwrites all parameters. Do NOT use this for task output parameters; use dm_chat_set_task_output_params and flow.output for outputs.',
         parameters: {
           mode: {
             type: 'string',
@@ -6583,7 +6807,7 @@ export class HarnessAuthoringChat implements AuthoringChatBridge {
       defineTool({
         name: 'dm_chat_delete_variables',
         description:
-          'Delete task input parameters by name while keeping all other parameters. Ask for confirmation before deleting.',
+          'Delete task input parameters by name while keeping all other parameters. Ask for confirmation before deleting. This only manages task input parameters, not task output parameters.',
         parameters: {
           names: {
             type: 'array',

@@ -1599,6 +1599,74 @@ describe('Harness authoring chat auto apply', () => {
     })
   })
 
+  it('manages task output parameters and syncs flow.output inputs', async () => {
+    const { ctx, chat, task } = await setup([
+      toolCall('call-add-output', 'dm_chat_patch_workflow', {
+        operations: [
+          {
+            op: 'add_node',
+            typeKey: 'flow.output',
+            nodeId: 'node-out',
+            name: '输出结果',
+          },
+        ],
+      }),
+      toolCall('call-set-output', 'dm_chat_set_task_output_params', {
+        outputParams: [
+          {
+            name: '记录数',
+            valueType: 'integer',
+            description: '结果记录数',
+          },
+        ],
+      }),
+      toolCall('call-get-output', 'dm_chat_get_task_output_params', {}),
+      toolCall('call-get-vars', 'dm_chat_get_variables', {}),
+      '已建立任务输出参数。',
+    ])
+    const info = await chat.create(task.id, task.activeWorkflowId!)
+    await chat.send(info.sessionId, '把结果数作为任务输出参数返回给任务调用者')
+    const events = await waitIdle(chat, info.sessionId)
+    const setResult = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-set-output',
+    )
+    expect(setResult?.['isError']).toBe(false)
+    expect(JSON.parse(String(setResult?.['text']))).toMatchObject({
+      ok: true,
+      outputParams: [
+        { name: '记录数', valueType: 'integer', description: '结果记录数' },
+      ],
+    })
+    const getResult = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-get-output',
+    )
+    expect(JSON.parse(String(getResult?.['text']))).toMatchObject({
+      ok: true,
+      outputParams: [{ name: '记录数', valueType: 'integer' }],
+    })
+    const varsResult = events.find(
+      (event) =>
+        event.type === 'tool_result' && event['callId'] === 'call-get-vars',
+    )
+    expect(JSON.parse(String(varsResult?.['text']))).toEqual({
+      ok: true,
+      variables: [],
+    })
+    const taskView = await ctx.datamarten.workflowService.getTask(task.id)
+    expect(taskView.outputParams?.map((param) => param.name)).toEqual([
+      '记录数',
+    ])
+    expect(taskView.inputParams ?? []).toEqual([])
+    const exported = await ctx.datamarten.workflowService.exportTask(task.id)
+    const outputNode =
+      exported.task.workflows[0]!.nodes['node-out']!
+    expect(
+      outputNode.input.children.find((child) => child.name === '记录数'),
+    ).toBeDefined()
+  })
+
   it('looks up site features and merges saved probe reports into the feature library', async () => {
     const { ctx, chat, task } = await setup([
       toolCall('call-load-page', 'dm_chat_load_resource_tools', {

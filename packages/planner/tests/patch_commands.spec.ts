@@ -463,6 +463,34 @@ describe('workflow patch commands', () => {
     )
   })
 
+  it('warns when flow.output exists without task output parameters', () => {
+    const types = registry()
+    const workflow = workflowSchema.parse({
+      id: 'wf',
+      name: 'wf',
+      schemaVersion: 1,
+      nodes: {
+        out: createNodeInstance(types.require('flow.output'), {
+          id: 'out',
+          idFactory: (path) => path,
+        }),
+      },
+      connections: {},
+    })
+    const issues = validateWorkflowCompile(workflow, types, {
+      taskOutputParamNames: [],
+    })
+    expect(issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          severity: 'warning',
+          code: 'task-output-params-missing',
+          nodeId: 'out',
+        }),
+      ]),
+    )
+  })
+
   it('returns enriched command issues for invalid connections', () => {
     const types = registry()
     const workflow = emptyWorkflow()

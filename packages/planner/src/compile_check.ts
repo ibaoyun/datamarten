@@ -136,9 +136,15 @@ function visitParam(
  * @param nodeTypes - Optional capability registry for node and slot checks.
  * @returns Structured compile-style issues with symbol locations.
  */
+export interface WorkflowCompileOptions {
+  /** Task-level output parameter names, when available to the checker. */
+  taskOutputParamNames?: readonly string[]
+}
+
 export function validateWorkflowCompile(
   workflow: Workflow,
   nodeTypes?: { get(typeKey: string): NodeType | undefined },
+  options: WorkflowCompileOptions = {},
 ): WorkflowCompileIssue[] {
   const issues: WorkflowCompileIssue[] = []
   for (const node of Object.values(workflow.nodes)) {
@@ -250,6 +256,24 @@ export function validateWorkflowCompile(
     }
   }
   const nodes = Object.values(workflow.nodes)
+  if (options.taskOutputParamNames !== undefined) {
+    const taskOutputNames = new Set(
+      options.taskOutputParamNames
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0),
+    )
+    for (const node of nodes) {
+      if (node.typeKey !== 'flow.output') continue
+      if (taskOutputNames.size === 0) {
+        issues.push({
+          severity: 'warning',
+          code: 'task-output-params-missing',
+          nodeId: node.id,
+          message: `flow.output node "${node.id}" has no task-level output parameters to publish; declare task.outputParams first (dm_chat_set_task_output_params) and bind flow.output inputs`,
+        })
+      }
+    }
+  }
   const nonStartNodes = nodes.filter((node) => node.typeKey !== 'flow.start')
   const startNodes = nodes.filter((node) => node.typeKey === 'flow.start')
   for (const start of startNodes) {
