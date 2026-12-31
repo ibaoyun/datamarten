@@ -576,7 +576,7 @@ describe('workflow API', () => {
     const own = await startStandaloneServer({
       workflowService: service,
       pageTitleFetcher: async () => {
-        throw new Error('navigation failed')
+        throw new Error('\u001B[2mnavigation failed\u001B[22m')
       },
     })
     try {
@@ -592,6 +592,7 @@ describe('workflow API', () => {
       const body = await response.json()
       expect(body.error.code).toBe('quick-create-failed')
       expect(body.error.message).toContain('navigation failed')
+      expect(body.error.message).not.toContain('\u001B[')
     } finally {
       await own.close()
     }

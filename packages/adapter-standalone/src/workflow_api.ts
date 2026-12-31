@@ -100,6 +100,10 @@ export async function handleWorkflowApi(
   return true
 }
 
+function stripAnsi(value: string): string {
+  return value.replace(/\u001B\[[0-9;]*m/gu, '')
+}
+
 function quickTaskBaseName(urlText: string): string {
   try {
     const url = new URL(urlText)
@@ -931,11 +935,11 @@ async function route(
     try {
       fetched = await pageTitleFetcher(targetUrl)
     } catch (error) {
+      const message =
+        error instanceof Error ? error.message : String(error)
       throw new HttpError(
         400,
-        `无法打开目标页面：${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        `无法打开目标页面：${stripAnsi(message)}`,
         'quick-create-failed',
       )
     }

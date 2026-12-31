@@ -4,6 +4,7 @@ import {
   BrowserResolver,
   BrowserSessionManager,
   type BrowserKind,
+  type BrowserLaunchConfig,
   type BrowserLauncher,
   type BrowserProvider,
 } from '../src/index.ts'
@@ -51,6 +52,33 @@ describe('browser resolver', () => {
       },
     }).resolve({ headless: true })
     expect(resolved.kind).toBe('chromium')
+  })
+
+  it('disables automatic https upgrades for Chromium launches', async () => {
+    const configs: BrowserLaunchConfig[] = []
+    const launcher: BrowserLauncher = {
+      async launch(config) {
+        configs.push(config)
+        return fakeBrowser()
+      },
+    }
+    const resolver = new BrowserResolver(launcher)
+    await resolver.resolve({ headless: true, args: ['--no-sandbox'] })
+    expect(configs[0]?.args).toEqual([
+      '--no-sandbox',
+      '--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,HttpsFirstModeV2',
+    ])
+
+    await resolver.resolve({
+      headless: true,
+      args: ['--disable-features=SomeFeature'],
+    })
+    expect(configs[1]?.args).toEqual([
+      '--disable-features=SomeFeature,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,HttpsFirstModeV2',
+    ])
+
+    await resolver.resolve({ headless: true, browserName: 'firefox' })
+    expect(configs[2]?.args).toBeUndefined()
   })
 })
 

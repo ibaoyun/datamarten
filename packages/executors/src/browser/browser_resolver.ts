@@ -42,6 +42,35 @@ export interface BrowserLauncher {
   launch(config: BrowserLaunchConfig): Promise<Browser>
 }
 
+// Chrome's HTTPS-First mode upgrades plain http URLs before navigation. Some
+// data-source sites are HTTP-only or have an invalid HTTPS certificate, which
+// surfaces as net::ERR_BLOCKED_BY_CLIENT in Playwright. Scraping must navigate
+// the exact URL the user supplied.
+const DISABLE_HTTPS_UPGRADE_FEATURES = [
+  'HttpsUpgrades',
+  'HttpsFirstBalancedModeAutoEnable',
+  'HttpsFirstModeV2',
+]
+
+/** Append default Chromium args while preserving caller-provided features. */
+export function applyChromiumLaunchDefaults(args: readonly string[] = []): string[] {
+  const next = [...args]
+  const prefix = '--disable-features='
+  const index = next.findIndex((arg) => arg.startsWith(prefix))
+  if (index < 0) {
+    next.push(`${prefix}${DISABLE_HTTPS_UPGRADE_FEATURES.join(',')}`)
+    return next
+  }
+  const existing = next[index]!
+    .slice(prefix.length)
+    .split(',')
+    .map((feature) => feature.trim())
+    .filter((feature) => feature.length > 0)
+  const merged = [...new Set([...existing, ...DISABLE_HTTPS_UPGRADE_FEATURES])]
+  next[index] = `${prefix}${merged.join(',')}`
+  return next
+}
+
 export interface BrowserResolverOptions {
   /** Download Chromium when neither Chrome nor Chromium is available. */
   autoInstall?: boolean
@@ -87,7 +116,16 @@ export async function launchPersistentBrowser(
     ...(config.executablePath !== undefined
       ? { executablePath: config.executablePath }
       : {}),
-    ...(config.args !== undefined ? { args: config.args } : {}),
+    ...(config.args !== undefined
+      ? {
+          args:
+            (config.browserName ?? 'chromium') === 'chromium'
+              ? applyChromiumLaunchDefaults(config.args)
+              : config.args,
+        }
+      : (config.browserName ?? 'chromium') === 'chromium'
+        ? { args: applyChromiumLaunchDefaults() }
+        : {}),
     ...(config.proxy !== undefined ? { proxy: config.proxy } : {}),
   }
   const preferChrome =
@@ -145,6 +183,10 @@ export class BrowserResolver implements BrowserProvider {
   async resolve(config: BrowserLaunchConfig): Promise<ResolvedBrowser> {
     const failures: string[] = []
     const engine = config.browserName ?? 'chromium'
+    const launchConfig: BrowserLaunchConfig =
+      engine === 'chromium'
+        ? { ...config, args: applyChromiumLaunchDefaults(config.args) }
+        : config
     const preferChrome =
       engine === 'chromium' &&
       config.channel === undefined &&
@@ -152,7 +194,10 @@ export class BrowserResolver implements BrowserProvider {
     if (preferChrome) {
       try {
         return {
-          browser: await this.launcher.launch({ ...config, channel: 'chrome' }),
+          browser: await this.launcher.launch({
+            ...launchConfig,
+            channel: 'chrome',
+          }),
           kind: 'chrome',
         }
       } catch (error) {
@@ -162,7 +207,7 @@ export class BrowserResolver implements BrowserProvider {
 
     try {
       return {
-        browser: await this.launcher.launch(config),
+        browser: await this.launcher.launch(launchConfig),
         kind: engine,
       }
     } catch (error) {
@@ -173,7 +218,7 @@ export class BrowserResolver implements BrowserProvider {
       await (this.options.installChromium ?? installChromium)()
       try {
         return {
-          browser: await this.launcher.launch(config),
+          browser: await this.launcher.launch(launchConfig),
           kind: 'chromium',
         }
       } catch (error) {
