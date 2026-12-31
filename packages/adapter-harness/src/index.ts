@@ -41,6 +41,7 @@ import {
   BrowserSessionManager,
   ComponentManager,
   createBuiltinExecutorRegistry,
+  fetchPageTitle,
   resetFlowCounter,
   type ComponentWriteInput,
 } from '@datamarten/executors'
@@ -293,6 +294,8 @@ export async function apply(
       components: componentAdminApi(runtime.componentManager),
       featureLibrary: runtime.featureLibrary,
       featureChat: runtime.featureChat,
+      pageTitleFetcher: (url) =>
+        fetchPageTitle(runtime.pageTitleBrowserSessionManager, url),
     })
     const apiUrl = api.url
     const mcpUrl = `${apiUrl}/mcp`
@@ -616,6 +619,8 @@ async function createHostRuntime(
   componentManager: ComponentManager
   featureLibrary: FeatureLibraryService
   featureChat: HarnessFeatureChat
+  browserSessionManager: BrowserSessionManager
+  pageTitleBrowserSessionManager: BrowserSessionManager
   refreshComponents: () => Promise<void>
 }> {
   const capabilities = new CapabilityRegistry()
@@ -628,6 +633,12 @@ async function createHostRuntime(
   const browserSessionManager = new BrowserSessionManager()
   ctx.effect(() => () => {
     void browserSessionManager.closeAll()
+  })
+  // Quick task creation opens pages in a separate headless browser so it never
+  // replaces or closes the browser currently running a task.
+  const pageTitleBrowserSessionManager = new BrowserSessionManager()
+  ctx.effect(() => () => {
+    void pageTitleBrowserSessionManager.closeAll()
   })
   const resolveTaskDir = (taskId: string): Promise<string> =>
     resolveTaskDirectory(dataDir, taskId)
@@ -845,6 +856,8 @@ async function createHostRuntime(
     componentManager,
     featureLibrary,
     featureChat,
+    browserSessionManager,
+    pageTitleBrowserSessionManager,
     refreshComponents,
   }
 }

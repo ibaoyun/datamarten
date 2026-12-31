@@ -293,6 +293,22 @@ class DataMartenApi {
     return TaskSummary.fromJson(Map<String, dynamic>.from(data['task'] as Map));
   }
 
+  Future<TaskSummary> quickCreateTask(
+    String url, {
+    String? partitionId,
+  }) async {
+    final data = await _send(
+      'POST',
+      '/v1/tasks/quick-create',
+      body: <String, dynamic>{
+        'url': url.trim(),
+        if (partitionId != null && partitionId != 'default')
+          'partitionId': partitionId,
+      },
+    );
+    return TaskSummary.fromJson(Map<String, dynamic>.from(data['task'] as Map));
+  }
+
   Future<TaskSummary> getTask(String taskId) async {
     final data = await _send('GET', '/v1/tasks/${Uri.encodeComponent(taskId)}');
     return TaskSummary.fromJson(Map<String, dynamic>.from(data['task'] as Map));

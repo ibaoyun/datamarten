@@ -501,6 +501,102 @@ describe('workflow API', () => {
     expect((await api('/v1/tasks')).body.tasks).toEqual([])
   })
 
+  it('quick-creates a task from a page title', async () => {
+    const registry = new CapabilityRegistry()
+    registry.register(openType)
+    const service = new WorkflowService({
+      store: new MemoryStore(),
+      capabilities: registry,
+    })
+    const own = await startStandaloneServer({
+      workflowService: service,
+      pageTitleFetcher: async (url) => ({
+        title: url.endsWith('/empty') ? '' : '云南招标公告',
+        finalUrl: `${url}/detail`,
+      }),
+    })
+    const request = async (body: Record<string, unknown>) => {
+      const response = await fetch(`${own.url}/v1/tasks/quick-create`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${own.token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      })
+      return { status: response.status, body: await response.json() }
+    }
+    try {
+      const first = await request({ url: 'https://www.example.com/list' })
+      expect(first.status).toBe(201)
+      expect(first.body.task).toMatchObject({
+        name: 'example-com',
+        title: '云南招标公告',
+        description: '目标地址：https://www.example.com/list/detail',
+      })
+      expect(first.body.page).toEqual({
+        url: 'https://www.example.com/list',
+        finalUrl: 'https://www.example.com/list/detail',
+        title: '云南招标公告',
+      })
+
+      const second = await request({ url: 'https://www.example.com/other' })
+      expect(second.status).toBe(201)
+      expect(second.body.task.name).toBe('example-com-2')
+
+      const fallback = await request({
+        url: 'https://www.example.com/empty',
+      })
+      expect(fallback.status).toBe(201)
+      expect(fallback.body.task).toMatchObject({
+        name: 'example-com-3',
+        title: 'example-com',
+      })
+    } finally {
+      await own.close()
+    }
+  })
+
+  it('returns errors when quick-create cannot open the page', async () => {
+    const missingFetcher = await api('/v1/tasks/quick-create', {
+      method: 'POST',
+      body: JSON.stringify({ url: 'https://example.com' }),
+    })
+    expect(missingFetcher.status).toBe(503)
+    expect(missingFetcher.body.error.code).toBe(
+      'page-title-fetcher-not-configured',
+    )
+
+    const registry = new CapabilityRegistry()
+    registry.register(openType)
+    const service = new WorkflowService({
+      store: new MemoryStore(),
+      capabilities: registry,
+    })
+    const own = await startStandaloneServer({
+      workflowService: service,
+      pageTitleFetcher: async () => {
+        throw new Error('navigation failed')
+      },
+    })
+    try {
+      const response = await fetch(`${own.url}/v1/tasks/quick-create`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${own.token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ url: 'https://example.com' }),
+      })
+      expect(response.status).toBe(400)
+      const body = await response.json()
+      expect(body.error.code).toBe('quick-create-failed')
+      expect(body.error.message).toContain('navigation failed')
+    } finally {
+      await own.close()
+    }
+  })
+
   it('exposes the configured data directory', async () => {
     const unavailable = await api('/v1/system/data-directory')
     expect(unavailable.status).toBe(503)

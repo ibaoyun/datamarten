@@ -53,6 +53,14 @@ export interface ComponentAdminApi {
   refresh(): Promise<unknown>
 }
 
+export interface PageTitleResult {
+  title: string
+  finalUrl?: string
+  originalUrl?: string
+}
+
+export type PageTitleFetcher = (url: string) => Promise<PageTitleResult>
+
 /**
  * Handle `/v1/tasks`, `/v1/catalog` and their subroutes.
  * @returns true when the request matched a workflow API route.
@@ -67,6 +75,7 @@ export async function handleWorkflowApi(
   webApiService?: WebApiService,
   mcpService?: McpService,
   components?: ComponentAdminApi,
+  pageTitleFetcher?: PageTitleFetcher,
 ): Promise<boolean> {
   const parts = url.pathname.split('/').filter((part) => part.length > 0)
   if (parts[0] !== 'v1' || parts[1] === 'hello') return false
@@ -83,11 +92,39 @@ export async function handleWorkflowApi(
       webApiService,
       mcpService,
       components,
+      pageTitleFetcher,
     )
   } catch (error) {
     sendError(response, error)
   }
   return true
+}
+
+function quickTaskBaseName(urlText: string): string {
+  try {
+    const url = new URL(urlText)
+    const host = url.hostname
+      .toLowerCase()
+      .replace(/^www\./u, '')
+      .replace(/[^a-z0-9]+/gu, '-')
+      .replace(/^-+|-+$/gu, '')
+    return host.length > 0 ? host : 'task'
+  } catch {
+    return 'task'
+  }
+}
+
+function uniqueQuickTaskName(
+  baseName: string,
+  existingNames: ReadonlySet<string>,
+): string {
+  const base = baseName.slice(0, 60) || 'task'
+  if (!existingNames.has(base)) return base
+  for (let index = 2; index < 10_000; index += 1) {
+    const candidate = `${base}-${index}`
+    if (!existingNames.has(candidate)) return candidate
+  }
+  return `${base}-${Date.now()}`
 }
 
 async function route(
@@ -101,6 +138,7 @@ async function route(
   webApiService?: WebApiService,
   mcpService?: McpService,
   components?: ComponentAdminApi,
+  pageTitleFetcher?: PageTitleFetcher,
 ): Promise<void> {
   const method = request.method ?? 'GET'
 
@@ -872,6 +910,59 @@ async function route(
       return
     }
     throw new HttpError(404, 'not found')
+  }
+
+  if (
+    parts[1] === 'tasks' &&
+    parts.length === 3 &&
+    parts[2] === 'quick-create'
+  ) {
+    if (method !== 'POST') throw new HttpError(405, 'method not allowed')
+    if (pageTitleFetcher === undefined) {
+      throw new HttpError(
+        503,
+        'quick task creation requires a Playwright page-title fetcher',
+        'page-title-fetcher-not-configured',
+      )
+    }
+    const body = asObject(await readJson(request))
+    const targetUrl = requireString(body, 'url').trim()
+    let fetched: PageTitleResult
+    try {
+      fetched = await pageTitleFetcher(targetUrl)
+    } catch (error) {
+      throw new HttpError(
+        400,
+        `无法打开目标页面：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        'quick-create-failed',
+      )
+    }
+    const finalUrl = fetched.finalUrl?.trim() || targetUrl
+    const pageTitle = fetched.title?.trim() ?? ''
+    const title =
+      pageTitle.length > 0
+        ? pageTitle
+        : quickTaskBaseName(finalUrl) || '新任务'
+    const existingNames = new Set(
+      (await service.listTasks()).map((task) => task.name),
+    )
+    const baseName = quickTaskBaseName(finalUrl)
+    const name = uniqueQuickTaskName(baseName, existingNames)
+    const partitionId = optionalString(body, 'partitionId')
+    const task = await service.createTask({
+      name,
+      title,
+      description: `目标地址：${finalUrl}`,
+      ...(partitionId !== undefined ? { partitionId } : {}),
+    })
+    sendJson(response, 201, {
+      ok: true,
+      task,
+      page: { url: targetUrl, finalUrl, title: pageTitle },
+    })
+    return
   }
 
   if (parts[1] === 'tasks' && parts.length === 2) {

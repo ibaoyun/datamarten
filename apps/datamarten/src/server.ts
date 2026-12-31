@@ -1,5 +1,6 @@
 /** Standalone HTTP server entry shared by `serve` and the default process. */
 
+import { fetchPageTitle } from '@datamarten/executors'
 import { startStandaloneServer } from '@datamarten/adapter-standalone'
 import type { StandaloneServerHandle } from '@datamarten/adapter-standalone'
 import {
@@ -32,6 +33,19 @@ export async function startRuntimeServer(
     ...(options.token !== undefined ? { token: options.token } : {}),
     workflowService: runtime.workflowService,
     featureLibrary: runtime.featureLibrary,
+    pageTitleFetcher: (url) =>
+      fetchPageTitle(runtime.pageTitleBrowserSessionManager, url),
   })
-  return { runtime, server }
+  const closeServer = server.close
+  return {
+    runtime,
+    server: {
+      ...server,
+      close: async () => {
+        await closeServer()
+        await runtime.pageTitleBrowserSessionManager.closeAll()
+        await runtime.browserSessionManager.closeAll()
+      },
+    },
+  }
 }

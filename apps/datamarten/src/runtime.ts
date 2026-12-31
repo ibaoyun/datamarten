@@ -14,6 +14,7 @@ import { TaskTableProvider } from '@datamarten/dataset'
 import { CapabilityRegistry } from '@datamarten/core'
 import { FeatureLibraryService } from '@datamarten/feature-library'
 import {
+  BrowserSessionManager,
   createBuiltinExecutorRegistry,
   type NodeExecutorRegistry,
 } from '@datamarten/executors'
@@ -44,6 +45,8 @@ export interface DataMartenRuntime {
   featureLibraryPath: string
   capabilities: CapabilityRegistry
   executors: NodeExecutorRegistry
+  browserSessionManager: BrowserSessionManager
+  pageTitleBrowserSessionManager: BrowserSessionManager
   workflowService: WorkflowService
   featureLibrary: FeatureLibraryService
   seeded?: TaskView
@@ -70,7 +73,15 @@ export async function createRuntime(
   const store = new FileTaskDocumentStore(dataDir)
   const resolveTaskDir = (taskId: string): Promise<string> =>
     resolveTaskDirectory(dataDir, taskId)
-  const executors = createBuiltinExecutorRegistry({ dataDir, resolveTaskDir })
+  const browserSessionManager = new BrowserSessionManager()
+  // Keep title lookups out of the task browser manager: acquiring with a
+  // different headless mode there would replace the browser running a task.
+  const pageTitleBrowserSessionManager = new BrowserSessionManager()
+  const executors = createBuiltinExecutorRegistry({
+    dataDir,
+    resolveTaskDir,
+    browserSessionManager,
+  })
   const runs = new FilePartitionedRunRecordStore(dataDir)
   const workflowService = new WorkflowService({
     store,
@@ -98,6 +109,8 @@ export async function createRuntime(
     featureLibraryPath: paths.featureLibraryPath,
     capabilities,
     executors,
+    browserSessionManager,
+    pageTitleBrowserSessionManager,
     workflowService,
     featureLibrary,
     ...(seeded != null ? { seeded } : {}),

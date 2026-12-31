@@ -26,6 +26,7 @@ import { handleFeatureApi } from './feature_api.ts'
 import type { ModelCatalog } from './model_catalog.ts'
 import {
   handleWorkflowApi,
+  type PageTitleFetcher,
   type ComponentAdminApi,
 } from './workflow_api.ts'
 
@@ -46,7 +47,11 @@ export type {
 } from './feature_chat.ts'
 export { nodeMentionPromptSection } from './authoring_chat.ts'
 export type { ModelCatalog, ModelOption } from './model_catalog.ts'
-export type { ComponentAdminApi } from './workflow_api.ts'
+export type {
+  ComponentAdminApi,
+  PageTitleFetcher,
+  PageTitleResult,
+} from './workflow_api.ts'
 export type { FeatureLibraryService } from '@datamarten/feature-library'
 export * from './standalone_llm.ts'
 export * from './standalone_authoring_chat.ts'
@@ -78,6 +83,8 @@ export interface StandaloneServerOptions {
   featureLibrary?: FeatureLibraryService
   /** Optional AI chat bridge for managing the feature library. */
   featureChat?: FeatureChatBridge
+  /** Optional Playwright-backed page title fetcher for quick task creation. */
+  pageTitleFetcher?: PageTitleFetcher
 }
 
 /** Handle returned once the server is listening. */
@@ -128,6 +135,7 @@ export async function startStandaloneServer(
       mcpHandler,
       options.featureLibrary,
       options.featureChat,
+      options.pageTitleFetcher,
     ).catch((error: unknown) => {
       console.error(error)
       sendJson(response, 500, {
@@ -176,6 +184,7 @@ async function handleRequest(
     | undefined,
   featureLibrary: FeatureLibraryService | undefined,
   featureChat?: FeatureChatBridge,
+  pageTitleFetcher?: PageTitleFetcher,
 ): Promise<void> {
   if (request.method === 'OPTIONS') {
     response.writeHead(204, corsHeaders)
@@ -277,6 +286,7 @@ async function handleRequest(
       webApiService,
       mcpService,
       components,
+      pageTitleFetcher,
     )
     if (handled) return
   }

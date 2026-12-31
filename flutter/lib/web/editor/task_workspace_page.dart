@@ -22,6 +22,7 @@ class TaskWorkspacePage extends StatefulWidget {
     this.onMcpManager,
     this.onComponentManager,
     this.onFeatureLibrary,
+    this.onQuickCreate,
     required this.onCreate,
     required this.onImport,
     required this.onOpen,
@@ -57,6 +58,7 @@ class TaskWorkspacePage extends StatefulWidget {
   final VoidCallback? onMcpManager;
   final VoidCallback? onComponentManager;
   final VoidCallback? onFeatureLibrary;
+  final void Function(String? partitionId, String partitionName)? onQuickCreate;
   final void Function(String? partitionId, String partitionName) onCreate;
   final VoidCallback onImport;
   final ValueChanged<TaskSummary> onOpen;
@@ -130,6 +132,7 @@ class _TaskWorkspacePageState extends State<TaskWorkspacePage> {
       if (partition != partitionFilter) return false;
       if (query.isEmpty) return true;
       return task.name.toLowerCase().contains(query) ||
+          task.displayName.toLowerCase().contains(query) ||
           (task.description ?? '').toLowerCase().contains(query);
     }).toList();
   }
@@ -239,6 +242,25 @@ class _TaskWorkspacePageState extends State<TaskWorkspacePage> {
                 icon: const Icon(Icons.menu_book_outlined, size: 20),
               ),
               const SizedBox(width: 8),
+              if (widget.onQuickCreate != null) ...[
+                OutlinedButton.icon(
+                  onPressed: widget.busy
+                      ? null
+                      : () {
+                          final active = _activePartitionFilter;
+                          final partition = _partitions
+                              .where((item) => item.id == active)
+                              .firstOrNull;
+                          widget.onQuickCreate!(
+                            active == 'default' ? null : active,
+                            partition?.name ?? '默认分区',
+                          );
+                        },
+                  icon: const Icon(Icons.auto_awesome, size: 17),
+                  label: const Text('AI 快速创建'),
+                ),
+                const SizedBox(width: 8),
+              ],
               OutlinedButton.icon(
                 onPressed: widget.busy ? null : widget.onImport,
                 icon: const Icon(Icons.upload_file, size: 17),

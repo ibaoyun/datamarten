@@ -20,6 +20,7 @@ import 'editor_ui_sync.dart';
 import 'excel_sheet_field.dart';
 import 'table_pdf_field_styles_field.dart';
 import 'platform_bridge.dart';
+import 'quick_create_task_dialog.dart';
 import 'chrome_switches.dart';
 
 import 'html_tag_list_field.dart';
@@ -3599,6 +3600,31 @@ class _EditorPageState extends State<EditorPage> {
     }
   }
 
+  Future<void> _quickCreateTask(
+    String? partitionId,
+    String partitionName,
+  ) async {
+    final api = _api;
+    if (api == null) return;
+    final created = await showDialog<TaskSummary>(
+      context: context,
+      builder: (context) => QuickCreateTaskDialog(
+        api: api,
+        partitionId: partitionId,
+        partitionName: partitionName,
+      ),
+    );
+    if (created == null || !mounted) return;
+    setState(
+      () => _tasks = [
+        created,
+        ..._tasks.where((task) => task.id != created.id),
+      ],
+    );
+    await _refreshTasks();
+    await _ensureCapabilities();
+  }
+
   Future<void> _addWorkflow() async {
     final task = _task;
     if (task == null) return;
@@ -5043,6 +5069,7 @@ class _EditorPageState extends State<EditorPage> {
           onMcpManager: _showMcpManager,
           onComponentManager: _showComponentManager,
           onFeatureLibrary: _showFeatureLibrary,
+          onQuickCreate: _quickCreateTask,
           onCreate: _addTask,
           onImport: _importTask,
           onOpen: _openTask,
