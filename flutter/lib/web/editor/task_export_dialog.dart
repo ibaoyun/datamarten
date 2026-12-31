@@ -65,7 +65,7 @@ class _TaskExportDialogState extends State<TaskExportDialog> {
   }
 
   String get _filename {
-    final safe = widget.task.name
+    final safe = widget.task.displayName
         .replaceAll(RegExp(r'[^\w一-龥-]+'), '-')
         .replaceAll(RegExp('-+'), '-');
     return '${safe.isEmpty ? 'task' : safe}.datamarten.zip';
