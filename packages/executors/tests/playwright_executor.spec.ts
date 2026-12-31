@@ -9,6 +9,7 @@ import {
 function context(
   input: Record<string, unknown>,
   runId = 'run-1',
+  workflowId = 'workflow-1',
 ): NodeExecutorContext {
   return {
     input,
@@ -18,7 +19,7 @@ function context(
     runContext: {
       runId,
       taskId: 'task-1',
-      workflowId: 'workflow-1',
+      workflowId,
       status: 'running',
       startedAt: new Date().toISOString(),
       nodeStates: {},
@@ -98,6 +99,75 @@ describe('playwright action executor', () => {
     await click.execute(context({ selector: '#submit' }, 'run-2'))
     expect(manager.get('task-1')).toBe(first)
     expect(manager.get('task-1/run-2')).toBeUndefined()
+    await manager.closeAll()
+  })
+
+  it('isolates nested workflow pages while sharing the browser context', async () => {
+    const calls: string[] = []
+    const pages = [0, 1].map((index) => ({
+      isClosed: () => false,
+      url: () => `https://page-${index + 1}.example/`,
+      title: async () => `Page ${index + 1}`,
+      goto: async (url: string) => {
+        calls.push(`goto:${index + 1}:${url}`)
+        return null
+      },
+      locator: (selector: string) => ({
+        count: async () =>
+          index === 0 && selector === '#pagination' ? 1 : 0,
+        innerHTML: async () => `<div>page-${index + 1}</div>`,
+      }),
+      evaluate: async () => 'test-agent',
+    }))
+    let nextPage = 0
+    const browserContext = {
+      newPage: async () => {
+        const page = pages[nextPage]
+        nextPage += 1
+        return page
+      },
+      pages: () => pages.slice(0, nextPage),
+      close: async () => undefined,
+    }
+    const manager = new BrowserSessionManager({
+      provider: {
+        resolve: async () => ({
+          browser: {
+            isConnected: () => true,
+            version: () => '1.0.0',
+            close: async () => undefined,
+            newContext: async () => browserContext,
+          } as unknown as Browser,
+          kind: 'chrome',
+        }),
+      },
+    })
+    const open = new PlaywrightActionExecutor('open', { manager })
+    const getHtml = new PlaywrightActionExecutor('get_element_html', {
+      manager,
+    })
+    await open.execute(
+      context({ url: 'https://parent.example/list' }, 'parent-run', 'parent-wf'),
+    )
+    await open.execute(
+      context({ url: 'https://child.example/detail' }, 'child-run', 'child-wf'),
+    )
+    const result = (await getHtml.execute(
+      context(
+        {
+          selector: ['#pagination ul.m-pagination-page', '#pagination'],
+          includeIframes: false,
+        },
+        'parent-run',
+        'parent-wf',
+      ),
+    )) as { html: string }
+    expect(result.html).toBe('<div>page-1</div>')
+    expect(calls).toEqual([
+      'goto:1:https://parent.example/list',
+      'goto:2:https://child.example/detail',
+    ])
+    expect(manager.get('task-1')?.context.pages()).toHaveLength(2)
     await manager.closeAll()
   })
 

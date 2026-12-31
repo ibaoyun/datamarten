@@ -111,7 +111,8 @@ export class PlaywrightActionExecutor implements NodeExecutor {
       cdpEndpoint !== undefined
         ? await this.options.manager.attachOverCDP(key, cdpEndpoint)
         : await this.options.manager.acquire(key, sessionOptions)
-    const page = session.page
+    const page = await resolveWorkflowPage(session, context)
+    session.page = page
     try {
       const extra = await this.run(this.action, session, input, context)
       return {
@@ -725,8 +726,11 @@ export class PlaywrightActionExecutor implements NodeExecutor {
       case 'tabs': {
         const operation = optionalString(input.operation) ?? 'list'
         const pageUrls = () => session.context.pages().map((item) => item.url())
+        const scope = workflowPageScope(context)
         if (operation === 'new') {
           const next = await this.options.manager.newPage(session.key)
+          session.page = next
+          session.workflowPages?.set(scope, next)
           const pages = pageUrls()
           return { pages, pageCount: pages.length, url: next.url() }
         }
@@ -737,11 +741,16 @@ export class PlaywrightActionExecutor implements NodeExecutor {
         if (operation === 'close') {
           const target = session.context.pages()[index]
           await target?.close()
+          if (target !== undefined && session.workflowPages?.get(scope) === target) {
+            session.workflowPages.delete(scope)
+          }
           const pages = pageUrls()
           return { pages, pageCount: pages.length }
         }
         if (operation === 'select') {
           const next = this.options.manager.activatePage(session.key, index)
+          session.page = next
+          session.workflowPages?.set(scope, next)
           const pages = pageUrls()
           return { pages, pageCount: pages.length, url: next.url() }
         }
@@ -1746,6 +1755,48 @@ function sessionKey(context: NodeExecutorContext): string {
   // reuse the page that is already open instead of launching another browser
   // against the same user-data profile.
   return context.runContext.taskId
+}
+
+function workflowPageScope(context: NodeExecutorContext): string {
+  const workflowId = context.runContext?.workflowId
+  return typeof workflowId === 'string' && workflowId.length > 0
+    ? workflowId
+    : 'default'
+}
+
+function pageIsClosed(page: Page | undefined): boolean {
+  if (page === undefined) return true
+  try {
+    return typeof page.isClosed === 'function' ? page.isClosed() : false
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Keep one tab per workflow inside the task's shared browser context.
+ *
+ * Nested workflows share cookies/login through the context, but child
+ * navigation (for example landing pages) must not overwrite the parent
+ * workflow's current page (for example the list page used for pagination).
+ */
+async function resolveWorkflowPage(
+  session: BrowserSession,
+  context: NodeExecutorContext,
+): Promise<Page> {
+  const scope = workflowPageScope(context)
+  if (session.workflowPages === undefined) {
+    session.workflowPages = new Map<string, Page>()
+  }
+  const pages = session.workflowPages
+  const mapped = pages.get(scope)
+  if (mapped !== undefined && !pageIsClosed(mapped)) {
+    return mapped
+  }
+  const reuseBase = pages.size === 0 && !pageIsClosed(session.page)
+  const page = reuseBase ? session.page : await session.context.newPage()
+  pages.set(scope, page)
+  return page
 }
 
 function requireString(value: unknown, name: string): string {

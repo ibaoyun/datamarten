@@ -30,6 +30,8 @@ export interface BrowserSession {
   attached?: boolean
   /** Persistent-context session; closing the context closes the browser. */
   persistent?: boolean
+  /** Per-workflow page tabs inside the shared task browser context. */
+  workflowPages?: Map<string, Page>
 }
 
 export interface BrowserSessionOptions {
