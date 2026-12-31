@@ -62,6 +62,7 @@ const FATAL_FAILURE_CODES = new Set([
   'CONTEXT_WINDOW_EXCEEDED',
   'INVALID_CREDENTIAL',
   'INVALID_REQUEST',
+  'MAX_TOKENS',
   'MISSING_CREDENTIAL',
   'MODEL_UNSUPPORTED',
   'QUOTA',
@@ -249,6 +250,11 @@ export class HarnessLlmRuntime implements LlmRuntime {
         'llm completion has no model available; configure a model provider or select a model',
       )
     }
+    const reasoningEffort = await this.resolveReasoningEffort(
+      selection.provider,
+      selection.model,
+      request,
+    )
     const prompt =
       request.outputSchema === undefined
         ? request.prompt
@@ -264,6 +270,7 @@ export class HarnessLlmRuntime implements LlmRuntime {
       attempt += 1
       const blocks = new Map<number, string>()
       let usage: { inputTokens?: number; outputTokens?: number } | undefined
+      let maxTokensReached: number | undefined
       const controller = new AbortController()
       let timedOut = false
       const onAbort = (): void => controller.abort()
@@ -301,6 +308,9 @@ export class HarnessLlmRuntime implements LlmRuntime {
           ...(request.maxTokens !== undefined
             ? { maxTokens: request.maxTokens }
             : {}),
+          ...(reasoningEffort !== undefined
+            ? { reasoningEffort: reasoningEffort as never }
+            : {}),
           signal: controller.signal,
         })
 
@@ -317,29 +327,32 @@ export class HarnessLlmRuntime implements LlmRuntime {
               inputTokens: chunk.usage.inputTokens,
               outputTokens: chunk.usage.outputTokens,
             }
-          } else if (
-            chunk.type === 'finish' &&
-            chunk.reason.kind === 'error'
-          ) {
-            const failure = chunk.reason.failure as
-              | {
-                  message?: unknown
-                  code?: unknown
-                  providerRetryAfterMs?: unknown
-                }
-              | undefined
-            const message =
-              typeof failure?.message === 'string' &&
-              failure.message.length > 0
-                ? failure.message
-                : 'llm stream failed'
-            throw streamFailure(
-              message,
-              typeof failure?.code === 'string' ? failure.code : undefined,
-              typeof failure?.providerRetryAfterMs === 'number'
-                ? failure.providerRetryAfterMs
-                : undefined,
-            )
+          } else if (chunk.type === 'finish') {
+            if (chunk.reason.kind === 'error') {
+              const failure = chunk.reason.failure as
+                | {
+                    message?: unknown
+                    code?: unknown
+                    providerRetryAfterMs?: unknown
+                  }
+                | undefined
+              const message =
+                typeof failure?.message === 'string' &&
+                failure.message.length > 0
+                  ? failure.message
+                  : 'llm stream failed'
+              throw streamFailure(
+                message,
+                typeof failure?.code === 'string' ? failure.code : undefined,
+                typeof failure?.providerRetryAfterMs === 'number'
+                  ? failure.providerRetryAfterMs
+                  : undefined,
+              )
+            }
+            if (chunk.reason.kind === 'max-tokens') {
+              maxTokensReached =
+                chunk.reason.maxTokens ?? request.maxTokens ?? 0
+            }
           }
         }
         if (timedOut) {
@@ -349,6 +362,15 @@ export class HarnessLlmRuntime implements LlmRuntime {
         }
         if (request.signal?.aborted === true) {
           throw new Error('llm completion was cancelled')
+        }
+        if (maxTokensReached !== undefined) {
+          const limit =
+            maxTokensReached > 0 ? ` (${maxTokensReached} tokens)` : ''
+          throw streamFailure(
+            `llm output reached maxTokens${limit} and was truncated; increase maxTokens, reduce the input size, or disable reasoning (reasoningEffort=off)`,
+            'MAX_TOKENS',
+            undefined,
+          )
         }
 
         const text = [...blocks.entries()]
@@ -391,6 +413,35 @@ export class HarnessLlmRuntime implements LlmRuntime {
         request.signal?.removeEventListener('abort', onAbort)
       }
     }
+  }
+
+  private async resolveReasoningEffort(
+    provider: string,
+    model: string,
+    request: LlmCompletionRequest,
+  ): Promise<string | undefined> {
+    const explicit = request.reasoningEffort?.trim()
+    if (explicit !== undefined && explicit.length > 0) return explicit
+    // Structured extraction should not let default thinking consume the whole
+    // maxTokens budget; disable reasoning only when the model advertises it.
+    if (request.outputSchema === undefined) return undefined
+    try {
+      const llm = this.ctx.llm as unknown as {
+        resolveModel?: (
+          provider: string,
+          model: string,
+        ) => Promise<{
+          reasoning?: { efforts?: ReadonlyArray<{ id?: string }> }
+        }>
+      }
+      const info = await llm.resolveModel?.(provider, model)
+      if (info?.reasoning?.efforts?.some((effort) => effort.id === 'off')) {
+        return 'off'
+      }
+    } catch {
+      // Model metadata is optional; fall back to the provider default.
+    }
+    return undefined
   }
 
   private retryPolicy(provider: string): RetryPolicyLike {

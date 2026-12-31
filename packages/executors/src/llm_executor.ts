@@ -15,6 +15,7 @@ export interface LlmCompleteInput {
   model?: unknown
   temperature?: unknown
   maxTokens?: unknown
+  reasoningEffort?: unknown
   outputSchema?: unknown
   timeoutMs?: unknown
   retries?: unknown
@@ -53,6 +54,10 @@ export class LlmCompleteExecutor implements NodeExecutor {
       ...(typeof input.maxTokens === 'number'
         ? { maxTokens: Math.max(1, Math.trunc(input.maxTokens)) }
         : {}),
+      ...(typeof input.reasoningEffort === 'string' &&
+      input.reasoningEffort.trim().length > 0
+        ? { reasoningEffort: input.reasoningEffort.trim() }
+        : {}),
       ...(input.outputSchema != null &&
       typeof input.outputSchema === 'object' &&
       !Array.isArray(input.outputSchema)
@@ -72,6 +77,19 @@ export class LlmCompleteExecutor implements NodeExecutor {
           ...request,
           signal: controller.signal,
         })
+        if (result.structuredError !== undefined) {
+          throw new Error(
+            `llm structured output parse failed: ${result.structuredError}`,
+          )
+        }
+        if (
+          request.outputSchema !== undefined &&
+          result.structured === undefined
+        ) {
+          throw new Error(
+            'llm structured output parse failed: model returned no structured JSON value',
+          )
+        }
         return project(result)
       } catch (error) {
         lastError = error

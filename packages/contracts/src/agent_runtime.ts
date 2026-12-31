@@ -168,6 +168,8 @@ export interface LlmCompletionRequest {
   model?: string
   temperature?: number
   maxTokens?: number
+  /** Optional provider reasoning effort override (for example off/low/high/max). */
+  reasoningEffort?: string
   outputSchema?: Record<string, unknown>
   timeoutMs?: number
   signal?: AbortSignal

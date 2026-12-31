@@ -60,6 +60,52 @@ describe('LlmCompleteExecutor', () => {
     })
   })
 
+  it('throws when structured output parsing fails and retries it', async () => {
+    let calls = 0
+    const runtime: LlmRuntime = {
+      async complete() {
+        calls += 1
+        if (calls === 1) {
+          return {
+            text: '',
+            structuredError: 'Unexpected end of JSON input',
+          }
+        }
+        return { text: '{"ok":true}', structured: { ok: true } }
+      },
+    }
+    const output = await new LlmCompleteExecutor(runtime).execute(
+      context({
+        prompt: 'extract',
+        outputSchema: { type: 'object' },
+        retries: 1,
+      }),
+    )
+    expect(calls).toBe(2)
+    expect(output).toEqual({
+      text: '{"ok":true}',
+      structured: { ok: true },
+    })
+
+    const failing: LlmRuntime = {
+      async complete() {
+        return {
+          text: '',
+          structuredError: 'Unexpected end of JSON input',
+        }
+      },
+    }
+    await expect(
+      new LlmCompleteExecutor(failing).execute(
+        context({
+          prompt: 'extract',
+          outputSchema: { type: 'object' },
+          retries: 0,
+        }),
+      ),
+    ).rejects.toThrow(/structured output parse failed: Unexpected end of JSON input/)
+  })
+
   it('renders prompt variables and nested values', async () => {
     let received: LlmCompletionRequest | undefined
     const runtime: LlmRuntime = {

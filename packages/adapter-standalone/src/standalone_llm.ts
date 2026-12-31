@@ -234,13 +234,21 @@ export class StandaloneLlmRuntime implements LlmRuntime, AgentRuntime {
     }
     let data: {
       model?: string
-      choices?: Array<{ message?: { content?: unknown } }>
+      choices?: Array<{
+        finish_reason?: string
+        message?: { content?: unknown }
+      }>
       usage?: { prompt_tokens?: number; completion_tokens?: number }
     }
     try {
       data = JSON.parse(rawText) as typeof data
     } catch {
       throw new Error('AI 模型返回了无法解析的响应')
+    }
+    if (data.choices?.[0]?.finish_reason === 'length') {
+      throw new Error(
+        'AI 模型输出达到最大 Token 限制，结果被截断；请增大最大输出 Token、缩小输入内容或关闭思考',
+      )
     }
     const content = data.choices?.[0]?.message?.content
     const text =

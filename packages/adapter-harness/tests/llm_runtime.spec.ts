@@ -67,6 +67,76 @@ describe('HarnessLlmRuntime', () => {
     expect(result.structured).toEqual({ ok: true })
   })
 
+  it('disables reasoning for structured output when the model supports off', async () => {
+    let received: Record<string, unknown> | undefined
+    const runtime = new HarnessLlmRuntime({
+      llm: {
+        resolveModel: async () => ({
+          reasoning: {
+            efforts: [{ id: 'off' }, { id: 'high' }],
+            defaultEffort: 'high',
+          },
+        }),
+        stream(input: Record<string, unknown>) {
+          received = input
+          return (async function* () {
+            yield {
+              type: 'block-end',
+              index: 0,
+              block: { type: 'text', text: '{"ok":true}' },
+            }
+            yield { type: 'finish', reason: { kind: 'stop' } }
+          })()
+        },
+      },
+    } as never)
+    const result = await runtime.complete({
+      prompt: 'return json',
+      provider: 'mock',
+      model: 'mock',
+      outputSchema: { type: 'object' },
+    })
+    expect(received?.['reasoningEffort']).toBe('off')
+    expect(result.structured).toEqual({ ok: true })
+  })
+
+  it('throws on max-tokens truncation without retrying', async () => {
+    let attempts = 0
+    const runtime = new HarnessLlmRuntime({
+      llm: {
+        providerRetryPolicy: () => ({
+          mode: 'always',
+          initialDelayMs: 1,
+          maxDelayMs: 2,
+          jitterRatio: 0,
+        }),
+        stream() {
+          attempts += 1
+          return (async function* () {
+            yield {
+              type: 'usage',
+              usage: { inputTokens: 10, outputTokens: 4000 },
+            }
+            yield {
+              type: 'finish',
+              reason: { kind: 'max-tokens' },
+            }
+          })()
+        },
+      },
+    } as never)
+    await expect(
+      runtime.complete({
+        prompt: 'extract',
+        provider: 'mock',
+        model: 'mock',
+        maxTokens: 4000,
+        outputSchema: { type: 'object' },
+      }),
+    ).rejects.toThrow(/maxTokens|truncated/i)
+    expect(attempts).toBe(1)
+  })
+
   it('uses the first available model when none is selected', async () => {
     const runtime = new HarnessLlmRuntime({
       llm: {

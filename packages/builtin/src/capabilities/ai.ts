@@ -50,6 +50,13 @@ export function aiNodes(): NodeType[] {
     title: '最大输出 Token',
     },
     {
+    name: 'reasoningEffort',
+    valueType: 'string',
+    title: '推理强度',
+    description:
+    '可选：off / low / high / max。提供结构化输出（outputSchema）时默认关闭思考（off），避免推理过程消耗输出 Token；确实需要更强推理时再显式设置。',
+    },
+    {
     name: 'outputSchema',
     valueType: 'object',
     title: '结构化输出结构',
